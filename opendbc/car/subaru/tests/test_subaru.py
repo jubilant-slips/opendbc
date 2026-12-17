@@ -371,6 +371,32 @@ class TestSubaruCameraSoftDisable(unittest.TestCase):
     assert self._distance(ci, packer, parser, 1, lights=1) == (1, 0)
 
 
+class TestSubaruDistanceBars(unittest.TestCase):
+  def _bars(self, car, distances):
+    CarInterface = interfaces[car]
+    fingerprints = dict.fromkeys(range(7), {})
+    CP = CarInterface.get_params(car, fingerprints, [], alpha_long=False, is_release=False, docs=False)
+    CP_SP = CarInterface.get_params_sp(CP, car, fingerprints, [], alpha_long=False, is_release_sp=False, docs=False)
+    ci, packer = CarInterface(CP, CP_SP), CANPacker(DBC[CP.carFingerprint][Bus.pt])
+    bars = []
+    for distance in [0, *distances]:  # the parser drops the first frame after construction
+      values = {"Cruise_On": int(distance > 0)}
+      if car != "SUBARU_FORESTER_PREGLOBAL":  # its DBC has no Cruise_Distance
+        values["Cruise_Distance"] = distance
+      _, cs_sp = ci.update([(0, [CanData(*packer.make_can_msg("ES_DashStatus", 2, values))])])
+      bars.append(cs_sp.distanceBars)
+    return bars[1:]
+
+  def test_the_wheel_rocker_steps_the_bars(self):
+    # a 2019 Outback stepped Cruise_Distance once per rocker press: 2 when cruise main came on, then 3 4 3 2 1
+    presses = [2, 3, 4, 3, 2, 1]
+    for car in ("SUBARU_OUTBACK_PREGLOBAL_2018", "SUBARU_OUTBACK_PREGLOBAL", "SUBARU_FORESTER"):
+      assert self._bars(car, presses) == presses, car
+
+  def test_the_2017_forester_has_no_setting_to_read(self):
+    assert self._bars("SUBARU_FORESTER_PREGLOBAL", [2, 3]) == [0, 0]
+
+
 class TestSubaruStopAndGoUnderLong(unittest.TestCase):
   def _sends(self, alpha_long):
     car = "SUBARU_FORESTER"

@@ -3,7 +3,7 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.subaru.values import DBC, CanBus, SubaruFlags
+from opendbc.car.subaru.values import CAR, DBC, CanBus, SubaruFlags
 from opendbc.car import CanSignalRateCalculator
 
 from opendbc.sunnypilot.car.subaru.mads import MadsCarState
@@ -180,9 +180,11 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
       self.es_distance_msg = copy.copy(cp_es_distance.vl["ES_Distance"])
 
     self.es_dashstatus_msg = copy.copy(cp_cam.vl["ES_DashStatus"])
-    # The camera keeps the wheel rocker's follow-distance setting, 1 to 4, 0 with cruise main off
-    # pre-global ES_DashStatus has no Cruise_Distance
-    ret_sp.distanceBars = 0 if self.CP.flags & SubaruFlags.PREGLOBAL else int(cp_cam.vl["ES_DashStatus"]["Cruise_Distance"])
+    # The camera keeps the wheel rocker's follow-distance setting, 1 to 4, 0 with cruise main off. Pre-global Outbacks
+    # and Legacys carry it in the same ES_DashStatus field (2019 Outback: steps once per press); the 2017 Forester's
+    # DBC has no such signal.
+    has_distance = self.CP.carFingerprint != CAR.SUBARU_FORESTER_PREGLOBAL
+    ret_sp.distanceBars = int(cp_cam.vl["ES_DashStatus"]["Cruise_Distance"]) if has_distance else 0
     if self.CP.flags & SubaruFlags.SEND_INFOTAINMENT:
       self.es_infotainment_msg = copy.copy(cp_cam.vl["ES_Infotainment"])
 
