@@ -657,8 +657,10 @@ class TestSubaruPreglobalBrakeEcho(unittest.TestCase):
     for cam_braking, accel in ((0, -2.0), (1, 0.5)):
       relayed, throttles = [], []
       for step in range(120):
-        # the car sends Brake_Type at 50 Hz, so a control frame carries none, one or two
-        frames = [CanData(*packer.make_can_msg("ES_Brake", 2, {"Cruise_Brake_Active": cam_braking, "Brake_Pressure": 100 * cam_braking}))]
+        # the car sends Brake_Type at 50 Hz, so a control frame carries none, one or two. The car's cruise is
+        # engaged, as it is whenever openpilot drives: with it off the camera's brake is pre-collision
+        frames = [CanData(*packer.make_can_msg("ES_Brake", 2, {"Cruise_Brake_Active": cam_braking, "Brake_Pressure": 100 * cam_braking})),
+                  CanData(*packer.make_can_msg("CruiseControl", 0, {"Cruise_Activated": 1}))]
         for _ in range((0, 1, 1, 2)[step % 4]):
           counter = (counter + 1) % 256
           frames.append(CanData(*packer.make_can_msg("Brake_Type", 0, {"Signal2": 5, "Brake_Cruise_On": 1 - cam_braking, "COUNTER": counter})))
@@ -683,6 +685,68 @@ class TestSubaruPreglobalBrakeEcho(unittest.TestCase):
       assert len(throttles) >= 118 and all(dat[4] == 16 for dat in throttles), len(throttles)
       # stopped on the camera's hold with openpilot asking to go: the gas tap, and never without the hold
       assert {dat[0] for dat in throttles} == ({0, 5} if cam_braking else {0}), (cam_braking, accel)
+
+
+class TestSubaruPreglobalStockAeb(unittest.TestCase):
+  """The pre-global controller's latch follows the panda's (safety/modes/subaru_preglobal.h): EyeSight's
+  warning (bits 16 and 27), its braking stage (bit 19) or its brake with the car's cruise off takes the drive
+  away until the event has ended and it asks no more brake than openpilot does."""
+
+  def _interface(self):
+    car = "SUBARU_OUTBACK_PREGLOBAL_2018"
+    CI = interfaces[car]
+    fingerprints = dict.fromkeys(range(7), {})
+    CP = CI.get_params(car, fingerprints, [], alpha_long=True, is_release=False, docs=False)
+    ci = CI(CP, CI.get_params_sp(CP, car, fingerprints, [], alpha_long=True, is_release_sp=False, docs=False))
+    return ci, CANPacker(DBC[car][Bus.pt])
+
+  def _drive(self, ci, packer, pressure, warning=0, pcb=0, active=0, cruise=1):
+    es_brake = {"Brake_Pressure": pressure, "Pre_Collision_Warning": warning, "Pre_Collision_Warning_2": warning,
+                "Pre_Collision_Brake": pcb, "Cruise_Brake_Active": active}
+    frames = [CanData(*packer.make_can_msg("ES_Brake", 2, es_brake)),
+              CanData(*packer.make_can_msg("CruiseControl", 0, {"Cruise_Activated": cruise}))]
+    cs, _ = ci.update([(0, frames)])
+    ci.CS.out.vEgo = 20.0
+    CC = structs.CarControl(enabled=True, longActive=True).as_reader()
+    thr = None
+    for _ in range(10):
+      _, sends = ci.apply(CC, structs.CarControlSP(), 0)
+      for addr, dat, bus in sends:
+        if addr == 0x161 and bus == 0:
+          thr = int.from_bytes(dat[0:2], "little") & 0x1FFF
+    return cs.stockFcw, cs.stockAeb, thr
+
+  def test_pre_collision_braking_stops_the_drive(self):
+    ci, packer = self._interface()
+    self._drive(ci, packer, 0)  # the parser drops the first frame after construction
+    _, _, hold = self._drive(ci, packer, 0)
+    off = CarControllerParams.THROTTLE_MIN
+    assert hold > off
+    # the four logged events' stages, in order: pre-charge with the warning, braking, braking eased, released
+    assert self._drive(ci, packer, 10, warning=1, active=1, cruise=0) == (True, False, off)
+    assert self._drive(ci, packer, 450, warning=1, pcb=1, cruise=0) == (True, True, off)
+    assert self._drive(ci, packer, 1111, pcb=1, cruise=0) == (False, True, off)
+    # the warning outlasts the braking by up to 0.8 s, and with no pressure the drive is openpilot's again
+    assert self._drive(ci, packer, 0, warning=1, cruise=0) == (True, False, hold)
+    assert self._drive(ci, packer, 0, cruise=0)[2] == hold
+    # the pre-charge alone, with the car's cruise off
+    assert self._drive(ci, packer, 5, active=1, cruise=0)[2] == off
+    assert self._drive(ci, packer, 0, cruise=0)[2] == hold
+
+  def test_acc_braking_is_not_pre_collision(self):
+    # with the car's cruise engaged the camera's own ACC brakes with Cruise_Brake_Active alone
+    ci, packer = self._interface()
+    self._drive(ci, packer, 0)
+    _, _, hold = self._drive(ci, packer, 0)
+    for pressure in (100, 620):
+      assert self._drive(ci, packer, pressure, active=1) == (False, False, hold), pressure
+
+  def test_the_latch_stays_shut_under_disable_stock_aeb(self):
+    ci, packer = self._interface()
+    ci.CP.alternativeExperience = ALTERNATIVE_EXPERIENCE.DISABLE_STOCK_AEB
+    self._drive(ci, packer, 0)
+    _, _, hold = self._drive(ci, packer, 0)
+    assert self._drive(ci, packer, 1111, warning=1, pcb=1, cruise=0) == (True, True, hold)
 
 
 class TestSubaruOutbackEngines(unittest.TestCase):

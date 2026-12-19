@@ -136,6 +136,12 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
     if self.CP.flags & SubaruFlags.PREGLOBAL:
       self.cruise_button = cp_cam.vl["ES_Distance"]["Cruise_Button"]
       self.ready = not cp_cam.vl["ES_DashStatus"]["Not_Ready_Startup"]
+      # pre-global ES_Brake has no AEB_Status: the warning is bits 16 and 27, and the pre-collision braking
+      # stage bit 19, which ACC braking never sets. The panda forwards the camera's frame on any of them
+      # with pressure (safety/modes/subaru_preglobal.h)
+      es_brake = cp_cam.vl["ES_Brake"]
+      ret.stockFcw = bool(es_brake["Pre_Collision_Warning"] or es_brake["Pre_Collision_Warning_2"])
+      ret.stockAeb = bool(es_brake["Pre_Collision_Brake"]) and es_brake["Brake_Pressure"] != 0
       if self.CP.openpilotLongitudinalControl:
         self.es_brake_msg = copy.copy(cp_cam.vl["ES_Brake"])
         self.es_status_msg = copy.copy(cp_cam.vl["ES_Status"])

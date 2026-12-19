@@ -132,10 +132,13 @@ BO_ 338 Stalk: 8 XXX
 
 BO_ 352 ES_Brake: 8 XXX
  SG_ Brake_Pressure : 0|16@1+ (1,0) [0|255] "" XXX
+ SG_ Pre_Collision_Warning : 16|1@1+ (1,0) [0|1] "" XXX
+ SG_ Pre_Collision_Brake : 19|1@1+ (1,0) [0|1] "" XXX
  SG_ Cruise_Brake_Lights : 20|1@1+ (1,0) [0|1] "" XXX
  SG_ Cruise_Fault : 21|1@1+ (1,0) [0|1] "" XXX
  SG_ Cruise_Brake_Active : 22|1@1+ (1,0) [0|1] "" XXX
  SG_ Cruise_Activated : 23|1@1+ (1,0) [0|1] "" XXX
+ SG_ Pre_Collision_Warning_2 : 27|1@1+ (1,0) [0|1] "" XXX
  SG_ SET_1 : 45|1@0+ (1,0) [0|1] "" XXX
  SG_ COUNTER : 48|3@1+ (1,0) [0|7] "" XXX
  SG_ Checksum : 56|8@1+ (1,0) [0|255] "" XXX
@@ -233,6 +236,9 @@ CM_ SG_ 320 Off_Throttle_2 "Less sensitive";
 CM_ SG_ 320 Throttle_Body "Throttle related";
 CM_ SG_ 328 Gear "15 = P, 14 = R, 0 = N, 1-6=gear";
 CM_ SG_ 328 Gear_2 "15 = P, 14 = R, 0 = N, 1-6=gear";
+CM_ SG_ 352 Pre_Collision_Warning "with Pre_Collision_Warning_2 on every logged collision warning, with or without braking";
+CM_ SG_ 352 Pre_Collision_Brake "pre-collision braking stage, never set by ACC braking; up to 1111 counts logged";
+CM_ SG_ 352 Pre_Collision_Warning_2 "with Pre_Collision_Warning on every logged collision warning";
 CM_ SG_ 353 Cruise_Button "1 = main, 2 = set shallow, 3 = set deep, 4 = resume shallow, 5 resume deep";
 CM_ SG_ 354 RPM "20hz version of Transmission_Engine under Transmission";
 CM_ SG_ 359 Sig1Right_Depart "right depart, hill steep and seatbelt disengage";
