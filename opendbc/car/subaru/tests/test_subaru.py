@@ -768,15 +768,23 @@ class TestSubaruOutbackEngines(unittest.TestCase):
     assert long_tune(other.carFingerprint, other.flags) == long_tune("SUBARU_FORESTER")
 
   def test_outback_25_tune(self):
-    # the 2018-19 2.5i: the Forester's tune with its own coastdown, highway throttle gain and highway hold
+    # the 2018-19 2.5i: the Forester's tune with its own coastdown, highway throttle gain, highway hold and throttle floor
     other = self._params(b'\xc4"@0\x07', "SUBARU_OUTBACK_PREGLOBAL_2018")
     outback, forester = long_tune(other.carFingerprint, other.flags), long_tune("SUBARU_FORESTER")
     measured = {"THR_DECEL_V", "THROTTLE_GAIN_V", "THROTTLE_HOLD_V"}
+    floor = {"THROTTLE_DECEL_FLOOR_BP", "THROTTLE_DECEL_FLOOR_V"}
     for key in measured:
       assert outback[key] != forester[key], key
       assert len(outback[key]) == len(forester[key]), key
-    for key in set(forester) - measured:
+    for key in set(forester) - measured - floor:
       assert outback[key] == forester[key], key
+    # the throttle reaches its floor where the closed throttle stops slowing the car, not at the Forester's 0.7
+    for v in (9.0, 12.0, 16.0, 20.0, 24.0, 28.0):
+      floor_at = np.interp(v, outback["THROTTLE_DECEL_FLOOR_BP"], outback["THROTTLE_DECEL_FLOOR_V"])
+      assert abs(floor_at + np.interp(v, outback["THR_DECEL_BP"], outback["THR_DECEL_V"])) < 1e-6, v
+    for v in (2.0, 5.0, 8.0):
+      assert np.interp(v, outback["THROTTLE_DECEL_FLOOR_BP"], outback["THROTTLE_DECEL_FLOOR_V"]) == \
+             np.interp(v, forester["THROTTLE_DECEL_FLOOR_BP"], forester["THROTTLE_DECEL_FLOOR_V"]), v
     # it engine-brakes less than the Forester at every speed the brake shares the work at
     for v in (3.0, 5.0, 9.0, 16.0, 24.0):
       assert np.interp(v, outback["THR_DECEL_BP"], outback["THR_DECEL_V"]) > np.interp(v, forester["THR_DECEL_BP"], forester["THR_DECEL_V"]), v
@@ -806,6 +814,31 @@ class TestSubaruOutbackEngines(unittest.TestCase):
           brake = int.from_bytes(dat[0:2], "little")
     assert brake is not None
     assert abs(brake - 187) <= 10, brake
+
+  def test_outback_25_throttle_floor(self):
+    # at 40-46 mph it asked for brake with the throttle still more than half open (routes 1f, 22, 24)
+    car = "SUBARU_OUTBACK_PREGLOBAL_2018"
+    CP = self._params(b'\xc4"@0\x07')
+    CP_SP = interfaces[car].get_params_sp(CP, car, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release_sp=False, docs=False)
+    braked = 0
+    for v in (10.0, 15.0, 19.0, 24.0):
+      for accel in (-0.2, -0.35, -0.45, -0.55, -0.7, -1.0):
+        ci = interfaces[car](CP, CP_SP)
+        ci.update([(0, [])])
+        ci.CS.out.vEgo = v
+        parser = CANParser(DBC[car][Bus.pt], [("ES_Brake", 20), ("ES_Distance", 20)], 0)
+        CC = structs.CarControl(enabled=True, longActive=True, actuators=structs.CarControl.Actuators(accel=accel)).as_reader()
+        sent = []
+        for _ in range(200):
+          _, sends = ci.apply(CC, structs.CarControlSP(), 0)
+          sent += [CanData(addr, dat, 0) for addr, dat, bus in sends if addr in (0x160, 0x161) and bus == 0]
+        parser.update([(0, sent[:-2])])  # the parser drops the first frame after construction
+        parser.update([(0, sent[-2:])])
+        brake, throttle = int(parser.vl["ES_Brake"]["Brake_Pressure"]), int(parser.vl["ES_Distance"]["Cruise_Throttle"])
+        braked += brake > 0
+        if brake > 0:
+          assert throttle == CarControllerParams.THROTTLE_MIN, (v, accel, brake, throttle)
+    assert braked >= 8, braked
 
 
 class TestSubaruThrottleShapes(unittest.TestCase):
