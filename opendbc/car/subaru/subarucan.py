@@ -371,7 +371,8 @@ def create_preglobal_steering_control(packer, frame, apply_torque, steer_req):
   return packer.make_can_msg("ES_LKAS", CanBus.main, values)
 
 
-def create_preglobal_es_distance(packer, cruise_button, es_distance_msg, long_enabled=False, brake_cmd=False, cruise_throttle=0):
+def create_preglobal_es_distance(packer, cruise_button, es_distance_msg, long_enabled=False, brake_cmd=False, cruise_throttle=0,
+                                 engaged=False):
   values = {s: es_distance_msg[s] for s in [
     "Cruise_Throttle",
     "Signal1",
@@ -400,6 +401,12 @@ def create_preglobal_es_distance(packer, cruise_button, es_distance_msg, long_en
     # the camera's own request winds past 8191 and carries into a 2. The ECM then reads openpilot's throttle 8192
     # higher, as full throttle, 20 to 30 ms later (route 25: 81 of 81 such stretches; the panda refuses anything but 1).
     values["Signal1"] = 1
+    # Signal2's low bit is "below about 20 mph"; its high bit is the camera calling off its own ACC, which the car
+    # obeys within 20 to 40 ms. The camera does that below about 15 mph without a lead of its own, where stock
+    # never drives and openpilot does (route 26: 4.7, 10.0 and 14.9 mph). While openpilot is engaged, openpilot
+    # decides; the pedal and the cancel button still reach the car directly, and openpilot's cancel is Cruise_Button.
+    if engaged:
+      values["Signal2"] = int(es_distance_msg["Signal2"]) & 1
     values["Cruise_Brake_Active"] = brake_cmd
     values["Cruise_Fault"] = 0
 
