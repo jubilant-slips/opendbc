@@ -179,9 +179,14 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
     }
 
     // the camera's ES_Distance and ES_Status ride with its ES_Brake while it brakes
-    if ((msg->addr == MSG_SUBARU_PG_ES_Distance) &&
-        (longitudinal_gas_checks((int)(GET_BYTES_LE(msg, 0, 2) & 0x1FFFU), limits) || safety.subaru_stock_aeb)) {
-      tx = false;
+    if (msg->addr == MSG_SUBARU_PG_ES_Distance) {
+      const uint32_t es_throttle = GET_BYTES_LE(msg, 0, 2);
+      // Cruise_Throttle is the throttle's low 13 bits. The bits above it are always 1 under stock EyeSight, and the
+      // ECM reads a 2 there as full throttle, whatever the low bits say
+      const bool stock_top_bits = (es_throttle >> 13) == 1U;
+      if (longitudinal_gas_checks((int)(es_throttle & 0x1FFFU), limits) || !stock_top_bits || safety.subaru_stock_aeb) {
+        tx = false;
+      }
     }
 
     if ((msg->addr == MSG_SUBARU_PG_ES_Status) &&

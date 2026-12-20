@@ -396,6 +396,10 @@ def create_preglobal_es_distance(packer, cruise_button, es_distance_msg, long_en
 
   if long_enabled:
     values["Cruise_Throttle"] = cruise_throttle
+    # Signal1 is not a flag: it is the throttle's top bits, which stock EyeSight always holds at 1. Under openpilot
+    # the camera's own request winds past 8191 and carries into a 2. The ECM then reads openpilot's throttle 8192
+    # higher, as full throttle, 20 to 30 ms later (route 25: 81 of 81 such stretches; the panda refuses anything but 1).
+    values["Signal1"] = 1
     values["Cruise_Brake_Active"] = brake_cmd
     values["Cruise_Fault"] = 0
 

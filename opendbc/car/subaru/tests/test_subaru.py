@@ -1078,6 +1078,22 @@ class TestSubaruEsDistanceSafetyFields(unittest.TestCase):
     parser.update([(0, [CanData(addr, dat, 0)])])
     self.assertEqual(parser.vl["ES_Distance"]["Cruise_Fault"], 0)
 
+  def test_preglobal_es_distance_holds_the_throttles_top_bits_at_stocks(self):
+    # the camera's own request carries into Signal1 = 2 under openpilot, and the ECM reads that as full throttle
+    from opendbc.car.subaru.subarucan import create_preglobal_es_distance
+    packer = CANPacker("subaru_outback_2015_generated")
+    parser = CANParser("subaru_outback_2015_generated", [("ES_Distance", 20)], 0)
+    src = {s: 0 for s in ["Cruise_Throttle", "Signal1", "Car_Follow", "Signal2", "Cruise_Brake_Active",
+                          "Distance_Swap", "Standstill", "Signal3", "Close_Distance", "Signal4",
+                          "Standstill_2", "Cruise_Fault", "Signal5", "COUNTER", "Signal6", "Cruise_Button", "Signal7"]}
+    for long_enabled in (False, True):
+      for cam_signal1 in range(8):
+        src["Signal1"] = cam_signal1
+        addr, dat, _ = create_preglobal_es_distance(packer, 0, src, long_enabled=long_enabled, brake_cmd=False, cruise_throttle=808)
+        parser.update([(0, [CanData(addr, dat, 0)])])
+        self.assertEqual(parser.vl["ES_Distance"]["Signal1"], 1 if long_enabled else cam_signal1, (long_enabled, cam_signal1))
+        self.assertEqual(dat[1] >> 5, 1 if long_enabled else cam_signal1)
+
   def test_preglobal_sng_keeps_odd_parity(self):
     from opendbc.sunnypilot.car.subaru.subarucan_ext import create_brake_pedal, create_throttle
     cp = structs.CarParams(flags=int(SubaruFlags.PREGLOBAL))
