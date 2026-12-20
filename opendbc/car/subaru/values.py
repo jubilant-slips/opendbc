@@ -522,40 +522,18 @@ _OUTBACK_H6_LONG: dict = {
 }
 OUTBACK_H6_ENGINE_FW = (b'\xc4\xa3\x40\x40\x07',)
 
-# A 2019 Outback 2.5i (FB25, CVT), from 157 minutes of one owner's drives (tools/subaru_preglobal/long_fit.py),
-# grade-corrected with the controller's own pitch. Three tables differ from the Forester's; the rest is inherited.
-#
-# THR_DECEL: 7.1 min with cruise off and both pedals up, held 1.5 s so the throttle has closed. The car engine-brakes
-# about half what the Forester table credits: -0.17 to -0.39 m/s^2 against -0.37 to -0.71 (n = 160 to 1900 per
-# point; acceleration tracks g*sin(pitch) at -1.01, so the grade term is right). Stock EyeSight with its throttle
-# at 808 and no brake makes even less, -0.1 to -0.2 above 15 m/s. Crediting the Forester's numbers left the brake
-# short: with openpilot in control at 3-10 m/s, -1.35 m/s^2 asked gave -1.00, and the 0.32 the table over-credits
-# there is the 0.35 that went missing. 0 m/s keeps the Forester value (31 samples).
-#
-# THROTTLE_GAIN above 11 m/s: stock's throttle above hold against the acceleration it made 0.3 s later, fitted as
-# step + gain * accel over 9.6k samples at 13-18.5 m/s and 6.5k at 18.5-26: 1250 and 1550 counts per m/s^2, twice
-# the Forester's, and the same whether the hold is the Forester's or this car's own. openpilot delivered 0.13 of a
-# 0.32 m/s^2 request above 10 m/s. Below 11 m/s stock's gain is lower than the Forester's (370-760) but openpilot
-# already tracks there (1.11 of 1.12 asked at 3-10 m/s), so those points are left alone.
-#
-# THROTTLE_HOLD from 14 m/s up: the Forester's holds 150 to 400 counts more than this car needs. Driven on the two
-# tables above (route 1f), openpilot's integrator sat at -0.06 m/s^2 at 15 m/s growing to -0.16 at 21 to cancel it,
-# which parked the controller with the throttle part-open and the brake dragging 20-30 counts across its deadband:
-# light brake and light gas in turn at 45 mph. The new points average two zero-grade fits per 2 m/s bin, stock
-# EyeSight's steady cruise (alpha long off) and openpilot's own (|aEgo| and |aTarget| < 0.1, no brake), pooled where
-# noise made the table dip. Above 24 m/s nothing holds steady yet, so the Forester's shape is kept, 391 counts down.
-# Below 14 m/s the integrator already sits at 0 and the Forester's points stay.
-#
-# THROTTLE_DECEL_FLOOR from 9 m/s up: the throttle now reaches its floor where this car's closed throttle stops
-# slowing it, |THR_DECEL|, rather than at the Forester's 0.7 m/s^2. With the Forester's floor and this car's smaller
-# credit, the brake law asked for brake from -0.4 m/s^2 while the throttle was still more than half open (at 19 m/s:
-# 36 counts of brake on 1381 of throttle, 54 on 999). Routes 1f, 22 and 24 show that overlap at 40-46 mph, the
-# controller's request running to twice the planner's while the car held speed against its own brake, then
-# overshooting. Closing the throttle first makes the brake take over only from idle, as stock EyeSight does (its
-# throttle is 808 whenever it brakes). Below 9 m/s the Forester's floor is already under |THR_DECEL| and stays.
-#
-# Not changed, and why: the brake map (stock 176-196 counts per m/s^2 against the shared 171, within the scatter);
-# RPM_HOLD (stock's own within 80 of the Forester's from 8 to 26 m/s).
+# A 2019 Outback 2.5i (FB25, CVT), from 157 minutes of one owner's drives, grade-corrected with the controller's own
+# pitch. Four tables differ from the Forester's; the rest is inherited.
+# - THR_DECEL: with both pedals up the car engine-brakes about half what the Forester table credits (-0.17 to -0.39
+#   m/s^2 against -0.37 to -0.71), which left openpilot's brake short: -1.00 m/s^2 for -1.35 asked at 3-10 m/s.
+# - THROTTLE_GAIN above 11 m/s: stock's throttle above hold against the acceleration it made gives 1250 and 1550
+#   counts per m/s^2, twice the Forester's. openpilot had delivered 0.13 of a 0.32 m/s^2 request above 10 m/s.
+# - THROTTLE_HOLD from 14 m/s up: the Forester's holds 150 to 400 counts more than this car needs, so the integrator
+#   wound negative and parked the throttle part-open against a light brake at 45 mph. Fitted from stock's and
+#   openpilot's steady cruise; above 24 m/s the Forester's shape is kept, 391 counts down.
+# - THROTTLE_DECEL_FLOOR from 9 m/s up: the throttle closes before the brake takes over, as stock's does (808 whenever
+#   it brakes), instead of braking from -0.4 m/s^2 with the throttle still more than half open.
+# Unchanged: the brake map and RPM_HOLD, both within the scatter of stock's.
 _OUTBACK_25_LONG: dict = {
   **_FORESTER_LONG,
   "THROTTLE_HOLD_V": [1818, 1876, 1958, 1980, 2030, 2030, 2110, 2180, 2245, 2245, 2310, 2374, 2492, 2608, 2751, 2812, 2825],
