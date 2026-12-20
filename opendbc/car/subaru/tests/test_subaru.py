@@ -730,9 +730,9 @@ class TestSubaruOutbackEngines(unittest.TestCase):
     other = self._params(b'\xc4"@0\x07')
     assert not (other.safetyConfigs[0].safetyParam & SubaruSafetyFlags.PREGLOBAL_ENGINE_H6)
     assert CarControllerParams(other).THROTTLE_MAX == CarControllerParams.THROTTLE_MAX
-    # the 2.5i: the Forester's tune with its own coastdown and highway throttle gain
+    # the 2.5i: the Forester's tune with its own coastdown, highway throttle gain and highway hold
     outback, forester = long_tune(other.carFingerprint, other.flags), long_tune("SUBARU_FORESTER")
-    measured = {"THR_DECEL_V", "THROTTLE_GAIN_V"}
+    measured = {"THR_DECEL_V", "THROTTLE_GAIN_V", "THROTTLE_HOLD_V"}
     for key in measured:
       assert outback[key] != forester[key], key
       assert len(outback[key]) == len(forester[key]), key
@@ -741,6 +741,11 @@ class TestSubaruOutbackEngines(unittest.TestCase):
     # it engine-brakes less than the Forester at every speed the brake shares the work at
     for v in (3.0, 5.0, 9.0, 16.0, 24.0):
       assert np.interp(v, outback["THR_DECEL_BP"], outback["THR_DECEL_V"]) > np.interp(v, forester["THR_DECEL_BP"], forester["THR_DECEL_V"]), v
+    # it holds speed on less throttle from 14 m/s up, never less than idle's 1818, and never less at a higher speed
+    hold = outback["THROTTLE_HOLD_V"]
+    assert hold[:4] == forester["THROTTLE_HOLD_V"][:4]
+    assert all(o < f for o, f in zip(hold[4:], forester["THROTTLE_HOLD_V"][4:], strict=True))
+    assert hold == sorted(hold) and min(hold) == CarControllerParams.THROTTLE_INACTIVE
     # and the throttle tables it shares with the panda's limits are untouched
     assert (outback["THROTTLE_MAX_BP"], outback["THROTTLE_MAX_V"]) == (forester["THROTTLE_MAX_BP"], forester["THROTTLE_MAX_V"])
 
