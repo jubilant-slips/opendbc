@@ -762,8 +762,45 @@ class TestSubaruOutbackEngines(unittest.TestCase):
                     ("SUBARU_OUTBACK_PREGLOBAL", b'\xb4"@p\x07')):
       other = self._params(fw, car)
       assert not (other.safetyConfigs[0].safetyParam & SubaruSafetyFlags.PREGLOBAL_ENGINE_H6), car
-      assert long_tune(other.carFingerprint, other.flags) == long_tune("SUBARU_FORESTER"), car
       assert CarControllerParams(other).THROTTLE_MAX == CarControllerParams.THROTTLE_MAX
+    # the 2015-17 2.5i keeps the Forester's tune; the 2018-19 2.5i's is test_outback_25_tune
+    other = self._params(b'\xb4"@p\x07', "SUBARU_OUTBACK_PREGLOBAL")
+    assert long_tune(other.carFingerprint, other.flags) == long_tune("SUBARU_FORESTER")
+
+  def test_outback_25_tune(self):
+    # the 2018-19 2.5i: the Forester's tune with its own coastdown and highway throttle gain
+    other = self._params(b'\xc4"@0\x07', "SUBARU_OUTBACK_PREGLOBAL_2018")
+    outback, forester = long_tune(other.carFingerprint, other.flags), long_tune("SUBARU_FORESTER")
+    measured = {"THR_DECEL_V", "THROTTLE_GAIN_V"}
+    for key in measured:
+      assert outback[key] != forester[key], key
+      assert len(outback[key]) == len(forester[key]), key
+    for key in set(forester) - measured:
+      assert outback[key] == forester[key], key
+    # it engine-brakes less than the Forester at every speed the brake shares the work at
+    for v in (3.0, 5.0, 9.0, 16.0, 24.0):
+      assert np.interp(v, outback["THR_DECEL_BP"], outback["THR_DECEL_V"]) > np.interp(v, forester["THR_DECEL_BP"], forester["THR_DECEL_V"]), v
+    # and the throttle tables it shares with the panda's limits are untouched
+    assert (outback["THROTTLE_MAX_BP"], outback["THROTTLE_MAX_V"]) == (forester["THROTTLE_MAX_BP"], forester["THROTTLE_MAX_V"])
+
+  def test_outback_25_brake_sizing(self):
+    # -1.35 m/s^2 at 6 m/s on the flat: the 2.5i's closed throttle makes about -0.26 of it, so the brake is sized for
+    # the other -1.09 (187 counts on the shared map), not the -0.79 the Forester's -0.56 credit left it (135)
+    car = "SUBARU_OUTBACK_PREGLOBAL_2018"
+    CP = self._params(b'\xc4"@0\x07', car)
+    CP_SP = interfaces[car].get_params_sp(CP, car, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release_sp=False, docs=False)
+    ci = interfaces[car](CP, CP_SP)
+    ci.update([(0, [])])
+    ci.CS.out.vEgo = 6.0
+    CC = structs.CarControl(enabled=True, longActive=True, actuators=structs.CarControl.Actuators(accel=-1.35)).as_reader()
+    brake = None
+    for _ in range(200):
+      _, sends = ci.apply(CC, structs.CarControlSP(), 0)
+      for addr, dat, bus in sends:
+        if addr == 0x160 and bus == 0:
+          brake = int.from_bytes(dat[0:2], "little")
+    assert brake is not None
+    assert abs(brake - 187) <= 10, brake
 
 
 class TestSubaruThrottleShapes(unittest.TestCase):
