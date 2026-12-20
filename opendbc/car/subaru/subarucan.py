@@ -419,7 +419,7 @@ def create_preglobal_es_brake(packer, es_brake_msg, long_active, brake_value, br
   return packer.make_can_msg("ES_Brake", CanBus.main, values)
 
 
-def create_preglobal_brake_type(packer, brake_type_msg, cam_brake_active):
+def create_preglobal_brake_type(packer, brake_type_msg, cam_brake_active, cam_brake_lamps):
   # the car's frame whole, its counter included: the camera faults on a counter that does not follow the car's
   values = {s: brake_type_msg[s] for s in [
     "Signal1",
@@ -437,6 +437,8 @@ def create_preglobal_brake_type(packer, brake_type_msg, cam_brake_active):
   ]}
 
   values["Brake_Cruise_On"] = int(cam_brake_active)
+  # lit when the camera asked for them, as stock's would be; the car's own (the driver's pedal, openpilot's rule) stay lit
+  values["Brake_Light"] = int(bool(brake_type_msg["Brake_Light"]) or bool(cam_brake_lamps))
 
   addr, dat, bus = packer.make_can_msg("Brake_Type", CanBus.camera, values)
   return addr, preglobal_odd_parity(dat, 7), bus
