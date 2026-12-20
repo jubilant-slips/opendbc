@@ -631,16 +631,24 @@ class TestSubaruPreglobalCameraFrames(unittest.TestCase):
       sent = subarucan.create_preglobal_es_status(self.packer, v, bool(v["Cruise_Activated"]), bool(v["Brake"]), int(v["Cruise_RPM"]))
       assert sent[1].hex() == frame
 
-  def test_the_brake_type_copy_is_the_cars_frame_with_the_cameras_braking(self):
+  def test_the_brake_type_copy_is_the_cars_frame_with_the_cameras_braking_and_lamps(self):
+    lamps_seen = set()
     for frame in self.BRAKE_TYPE:
       v = self._parsed("Brake_Type", 0xD3, frame)
+      lamps_seen.add(int(v["Brake_Light"]))
       for cam_braking in (0, 1):
-        sent = subarucan.create_preglobal_brake_type(self.packer, v, cam_braking)
-        want = bytearray.fromhex(frame)
-        if cam_braking != v["Brake_Cruise_On"]:
-          want[5] ^= 0x04
-          want[0] ^= 0x80  # the parity bit
-        assert (sent[0], sent[1].hex(), sent[2]) == (0xD3, want.hex(), 2)
+        for cam_lamps in (0, 1):
+          sent = subarucan.create_preglobal_brake_type(self.packer, v, cam_braking, cam_lamps)
+          want = bytearray.fromhex(frame)
+          if cam_braking != v["Brake_Cruise_On"]:
+            want[5] ^= 0x04
+            want[0] ^= 0x80  # the parity bit
+          # the camera's lamps light the copy's; the car's own lit lamps are never put out
+          if cam_lamps and not v["Brake_Light"]:
+            want[2] ^= 0x20
+            want[0] ^= 0x80
+          assert (sent[0], sent[1].hex(), sent[2]) == (0xD3, want.hex(), 2), (frame, cam_braking, cam_lamps)
+    assert lamps_seen == {0, 1}
 
   def test_the_throttle_copy_is_the_cars_frame_and_the_tap_fills_an_empty_pedal(self):
     for frame in self.THROTTLE:
@@ -665,7 +673,8 @@ class TestSubaruPreglobalBrakeEcho(unittest.TestCase):
       for step in range(120):
         # the car sends Brake_Type at 50 Hz, so a control frame carries none, one or two
         # the car's cruise is on: with it off, the camera's brake would be its pre-collision pre-charge
-        frames = [CanData(*packer.make_can_msg("ES_Brake", 2, {"Cruise_Brake_Active": cam_braking, "Brake_Pressure": 100 * cam_braking})),
+        frames = [CanData(*packer.make_can_msg("ES_Brake", 2, {"Cruise_Brake_Active": cam_braking, "Brake_Pressure": 100 * cam_braking,
+                                                               "Cruise_Brake_Lights": cam_braking})),
                   CanData(*packer.make_can_msg("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": 1}))]
         for _ in range((0, 1, 1, 2)[step % 4]):
           counter = (counter + 1) % 256
@@ -685,6 +694,8 @@ class TestSubaruPreglobalBrakeEcho(unittest.TestCase):
       assert [dat[6] for dat in relayed] == [(first + i) % 256 for i in range(len(relayed))], [dat[6] for dat in relayed][:12]
       assert len(relayed) >= 118, len(relayed)
       assert all((dat[5] >> 2) & 1 == cam_braking and dat[1] == 5 and len(dat) == 7 for dat in relayed), (cam_braking, accel)
+      # its lamps, the car's own being off here
+      assert all((dat[2] >> 5) & 1 == cam_braking for dat in relayed), (cam_braking, accel)
       assert all(int.from_bytes(dat, "little").bit_count() % 2 == 1 for dat in relayed + throttles), (cam_braking, accel)
       first = throttles[0][1] & 0xF
       assert [dat[1] & 0xF for dat in throttles] == [(first + i) % 16 for i in range(len(throttles))]
@@ -716,8 +727,9 @@ class TestSubaruPreglobalPreCollision(unittest.TestCase):
 
 
 class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
-  """The pre-global camera latches Cruise_Fault when its own ACC brakes while the car is driven (a 2019 Outback 2.5i,
-  routes 20 and 21), so its brake closes the throttle; its pressure is not mirrored."""
+  """The pre-global camera's own ACC keeps braking behind a lead under openpilot longitudinal. openpilot drives regardless:
+  its brake is neither copied nor obeyed (a 2019 Outback 2.5i took 6.7 s of throttle to 3472 under 858 of it without a
+  fault); what the camera does check, its brake lamps, is answered in the Brake_Type copy."""
 
   def _interface(self):
     car = "SUBARU_OUTBACK_PREGLOBAL_2018"
@@ -729,7 +741,8 @@ class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
     return interfaces[car](CP, CP_SP), CANPacker(dbc), CANParser(dbc, [("ES_Brake", 20), ("ES_Distance", 20)], 0)
 
   def _drive(self, ci, packer, parser, pressure, active, accel=0.0, steps=10, v_ego=15.0):
-    frames = [CanData(*packer.make_can_msg("ES_Brake", 2, {"Brake_Pressure": pressure, "Cruise_Brake_Active": active})),
+    frames = [CanData(*packer.make_can_msg("ES_Brake", 2, {"Brake_Pressure": pressure, "Cruise_Brake_Active": active,
+                                                           "Cruise_Brake_Lights": int(pressure > 100)})),
               CanData(*packer.make_can_msg("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": 1}))]
     ci.update([(0, frames)])
     ci.CS.out.vEgo = v_ego
@@ -742,21 +755,19 @@ class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
     parser.update([(0, sent)])
     return int(parser.vl["ES_Brake"]["Brake_Pressure"]), int(parser.vl["ES_Distance"]["Cruise_Throttle"])
 
-  def test_the_cameras_brake_closes_the_throttle_and_leaves_ours_alone(self):
+  def test_openpilot_drives_through_the_cameras_acc_brake(self):
     ci, packer, parser = self._interface()
     self._drive(ci, packer, parser, 0, 0)  # the parser drops the first frame after construction
     _, throttle = self._drive(ci, packer, parser, 0, 0, accel=0.5, steps=100)
     assert throttle > CarControllerParams.THROTTLE_INACTIVE
-    # openpilot asking to accelerate under the camera's brake: idle, and no brake of the camera's put on
-    assert self._drive(ci, packer, parser, 150, 1, accel=0.5) == (0, CarControllerParams.THROTTLE_MIN)
+    # openpilot asking to accelerate under the camera's brake: its own throttle, and none of the camera's brake
+    for cam in (20, 150, 858):
+      assert self._drive(ci, packer, parser, cam, 1, accel=0.5) == (0, throttle), cam
     # openpilot braking: its own pressure stands, more or less than the camera's
     ours, _ = self._drive(ci, packer, parser, 0, 0, accel=-1.5, steps=300)
     assert ours > 0
-    assert self._drive(ci, packer, parser, ours // 2, 1, accel=-1.5) == (ours, CarControllerParams.THROTTLE_MIN)
-    assert self._drive(ci, packer, parser, ours * 2, 1, accel=-1.5) == (ours, CarControllerParams.THROTTLE_MIN)
-    # the camera lets go and the throttle comes back
-    brake, throttle = self._drive(ci, packer, parser, 0, 0, accel=0.5, steps=300)
-    assert brake == 0 and throttle > CarControllerParams.THROTTLE_INACTIVE
+    assert self._drive(ci, packer, parser, ours // 2, 1, accel=-1.5)[0] == ours
+    assert self._drive(ci, packer, parser, ours * 2, 1, accel=-1.5)[0] == ours
 
   def test_its_pre_collision_warning_is_not_taken_for_acc_braking(self):
     # a warning with no pressure belongs to the stock AEB latch, which takes the throttle only once it brakes
@@ -775,21 +786,6 @@ class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
       sent += [CanData(addr, dat, 0) for addr, dat, bus in sends if addr in (0x160, 0x161) and bus == 0]
     parser.update([(0, sent)])
     assert int(parser.vl["ES_Distance"]["Cruise_Throttle"]) == throttle > CarControllerParams.THROTTLE_INACTIVE
-
-  def test_pulling_away_from_the_cameras_standstill_hold_still_opens_the_throttle(self):
-    ci, packer, parser = self._interface()
-    self._drive(ci, packer, parser, 0, 0)
-    # stopped on openpilot's brake and the camera's hold
-    self._drive(ci, packer, parser, 329, 1, accel=-2.0, steps=300, v_ego=0.0)
-    assert self._drive(ci, packer, parser, 329, 1, accel=0.1, steps=30, v_ego=0.0)[1] == CarControllerParams.THROTTLE_MIN
-    # brake off and throttle on is what the gas tap waits for, and it stays so while the hold decays
-    brake, throttle = self._drive(ci, packer, parser, 329, 1, accel=1.5, steps=300, v_ego=0.0)
-    assert brake == 0 and throttle > CarControllerParams.THROTTLE_INACTIVE
-    brake, throttle = self._drive(ci, packer, parser, 225, 1, accel=1.5, v_ego=0.3)
-    assert brake == 0 and throttle > CarControllerParams.THROTTLE_INACTIVE
-    # the camera lets go, and its next brake closes the throttle again
-    self._drive(ci, packer, parser, 0, 0, accel=1.5, v_ego=2.0)
-    assert self._drive(ci, packer, parser, 120, 1, accel=1.5, v_ego=5.0)[1] == CarControllerParams.THROTTLE_MIN
 
 
 class TestSubaruOutbackEngines(unittest.TestCase):
