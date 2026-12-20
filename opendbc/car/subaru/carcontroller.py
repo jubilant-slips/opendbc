@@ -382,7 +382,8 @@ class CarController(CarControllerBase, SnGCarController, CameraCopiesController)
         self.cruise_button_prev = cruise_button
 
         can_sends.append(subarucan.create_preglobal_es_distance(self.packer, cruise_button, CS.es_distance_msg,
-                                                                self.CP.openpilotLongitudinalControl, cruise_brake > 0, cruise_throttle))
+                                                                self.CP.openpilotLongitudinalControl, cruise_brake > 0, cruise_throttle,
+                                                                engaged=CC.enabled))
 
         if self.CP.openpilotLongitudinalControl:
           can_sends.append(subarucan.create_preglobal_es_status(self.packer, CS.es_status_msg, CC.longActive, cruise_brake > 0, cruise_rpm))

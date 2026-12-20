@@ -769,6 +769,26 @@ class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
     assert self._drive(ci, packer, parser, ours // 2, 1, accel=-1.5)[0] == ours
     assert self._drive(ci, packer, parser, ours * 2, 1, accel=-1.5)[0] == ours
 
+  def test_its_low_speed_cancel_is_not_passed_on_while_engaged(self):
+    # below ~15 mph without a lead of its own the camera sets Signal2's high bit, and the car drops cruise on it
+    ci, packer, _ = self._interface()
+    counter = itertools.count()
+    for enabled, long_active in ((True, True), (True, False), (False, False)):
+      for cam_signal2 in range(4):
+        for _ in range(2):
+          frames = [CanData(*packer.make_can_msg("ES_Distance", 2, {"Signal2": cam_signal2, "COUNTER": next(counter) % 8})),
+                    CanData(*packer.make_can_msg("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": int(enabled)}))]
+          ci.update([(0, frames)])
+        ci.CS.out.vEgo, ci.CS.out.standstill = 4.0, False
+        CC = structs.CarControl(enabled=enabled, longActive=long_active).as_reader()
+        sent = []
+        for _ in range(10):  # ES_Distance goes out every few frames
+          _, sends = ci.apply(CC, structs.CarControlSP(), 0)
+          sent += [dat for addr, dat, bus in sends if addr == 0x161 and bus == 0]
+        dat = sent[-1]
+        want = cam_signal2 & 1 if enabled else cam_signal2
+        assert (dat[2] >> 1) & 0x7 == want, (enabled, long_active, cam_signal2)  # Signal2: bits 17-19
+
   def test_its_pre_collision_warning_is_not_taken_for_acc_braking(self):
     # a warning with no pressure belongs to the stock AEB latch, which takes the throttle only once it brakes
     ci, packer, parser = self._interface()
@@ -1093,6 +1113,22 @@ class TestSubaruEsDistanceSafetyFields(unittest.TestCase):
         parser.update([(0, [CanData(addr, dat, 0)])])
         self.assertEqual(parser.vl["ES_Distance"]["Signal1"], 1 if long_enabled else cam_signal1, (long_enabled, cam_signal1))
         self.assertEqual(dat[1] >> 5, 1 if long_enabled else cam_signal1)
+
+  def test_preglobal_es_distance_drops_the_cameras_cancel_while_engaged(self):
+    from opendbc.car.subaru.subarucan import create_preglobal_es_distance
+    packer = CANPacker("subaru_outback_2015_generated")
+    parser = CANParser("subaru_outback_2015_generated", [("ES_Distance", 20)], 0)
+    src = {s: 0 for s in ["Cruise_Throttle", "Signal1", "Car_Follow", "Signal2", "Cruise_Brake_Active",
+                          "Distance_Swap", "Standstill", "Signal3", "Close_Distance", "Signal4",
+                          "Standstill_2", "Cruise_Fault", "Signal5", "COUNTER", "Signal6", "Cruise_Button", "Signal7"]}
+    for long_enabled in (False, True):
+      for engaged in (False, True):
+        for cam_signal2 in range(8):
+          src["Signal2"] = cam_signal2
+          addr, dat, _ = create_preglobal_es_distance(packer, 0, src, long_enabled=long_enabled, cruise_throttle=808, engaged=engaged)
+          parser.update([(0, [CanData(addr, dat, 0)])])
+          want = cam_signal2 & 1 if (long_enabled and engaged) else cam_signal2
+          self.assertEqual(parser.vl["ES_Distance"]["Signal2"], want, (long_enabled, engaged, cam_signal2))
 
   def test_preglobal_sng_keeps_odd_parity(self):
     from opendbc.sunnypilot.car.subaru.subarucan_ext import create_brake_pedal, create_throttle
