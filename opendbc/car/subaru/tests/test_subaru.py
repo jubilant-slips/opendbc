@@ -909,7 +909,7 @@ class TestSubaruOutbackEngines(unittest.TestCase):
     assert abs(brake - 187) <= 10, brake
 
   def test_outback_25_throttle_floor(self):
-    # at 40-46 mph it asked for brake with the throttle still more than half open (routes 1f, 22, 24)
+    # at 40-46 mph it asked for brake with the throttle still more than half open
     car = "SUBARU_OUTBACK_PREGLOBAL_2018"
     CP = self._params(b'\xc4"@0\x07')
     CP_SP = interfaces[car].get_params_sp(CP, car, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release_sp=False, docs=False)
