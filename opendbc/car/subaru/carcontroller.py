@@ -192,12 +192,16 @@ class CarController(CarControllerBase, SnGCarController, CameraCopiesController)
     # DISABLE_STOCK_AEB included.
     cam_brake = 0
     cam_acc_braking = False
+    pg_cam_acc_braking = False
     if self.CP.openpilotLongitudinalControl:
       cam_brake_active = bool(CS.es_brake_msg["Cruise_Brake_Active"])
       cam_precharge = cam_brake_active and not CS.out.cruiseState.enabled
       cam_brake = CS.es_brake_msg["Brake_Pressure"]
       if self.CP.flags & SubaruFlags.PREGLOBAL:
         cam_aeb = bool(CS.es_brake_msg["PCB_Braking"] or CS.es_brake_msg["PCB_Warning"] or CS.es_brake_msg["PCB_Warning_2"]) or cam_precharge
+        # Its brake is not mirrored (2019 Outback 2.5i logs show no fault from openpilot braking more, or less, than
+        # it asks: 18 s above it, 2.5 s at zero under 100+), but it is not driven against either: see the throttle below.
+        pg_cam_acc_braking = cam_brake_active and not cam_aeb
       else:
         cam_aeb = CS.es_brake_msg["AEB_Status"] != 0 or CS.out.stockFcw or \
                   CS.es_lkas_state_msg["LKAS_Alert"] == 5 or CS.es_lkas_state_msg["LKAS_Alert_Msg"] == 6 or cam_precharge
@@ -307,15 +311,21 @@ class CarController(CarControllerBase, SnGCarController, CameraCopiesController)
       # only for the gas tap (camera_copies.py), and the tap waits for openpilot's own brake to be off.
       if CS.out.standstill and cruise_brake == 0 and cruise_throttle > CarControllerParams.THROTTLE_INACTIVE:
         self.leaving_hold = True
-      elif not cam_acc_braking or cruise_brake > 0:
+      elif not (cam_acc_braking or pg_cam_acc_braking) or cruise_brake > 0:
         self.leaving_hold = False
       mirror_cam = cam_acc_braking and cam_brake > cruise_brake and not self.leaving_hold
       if mirror_cam:
         cruise_brake = min(int(cam_brake), self.p.BRAKE_MAX)
         self.braking = True
 
+      # The pre-global camera latches Cruise_Fault when its own ACC brakes while the car is driven: on a 2019 Outback
+      # 2.5i both faults in 21 minutes came 0.85 s after 2.35 s, and during the second of 1.2 + 0.95 s, of throttle
+      # above idle (to 1474 and 2205) under its brake, while eight such spells of 0.65 s or less passed. Stock never
+      # opens the throttle while it brakes. The one exception is the gas tap that ends its standstill hold.
+      pg_cam_holds_throttle = pg_cam_acc_braking and not self.leaving_hold
+
       # no drive against the camera's brake
-      if self.stock_aeb or mirror_cam:
+      if self.stock_aeb or mirror_cam or pg_cam_holds_throttle:
         cruise_throttle = CarControllerParams.THROTTLE_MIN
         cruise_rpm = CarControllerParams.RPM_MIN
         self.rpm_last = None

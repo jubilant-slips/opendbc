@@ -546,6 +546,14 @@ OUTBACK_H6_ENGINE_FW = (b'\xc4\xa3\x40\x40\x07',)
 # noise made the table dip. Above 24 m/s nothing holds steady yet, so the Forester's shape is kept, 391 counts down.
 # Below 14 m/s the integrator already sits at 0 and the Forester's points stay.
 #
+# THROTTLE_DECEL_FLOOR from 9 m/s up: the throttle now reaches its floor where this car's closed throttle stops
+# slowing it, |THR_DECEL|, rather than at the Forester's 0.7 m/s^2. With the Forester's floor and this car's smaller
+# credit, the brake law asked for brake from -0.4 m/s^2 while the throttle was still more than half open (at 19 m/s:
+# 36 counts of brake on 1381 of throttle, 54 on 999). Routes 1f, 22 and 24 show that overlap at 40-46 mph, the
+# controller's request running to twice the planner's while the car held speed against its own brake, then
+# overshooting. Closing the throttle first makes the brake take over only from idle, as stock EyeSight does (its
+# throttle is 808 whenever it brakes). Below 9 m/s the Forester's floor is already under |THR_DECEL| and stays.
+#
 # Not changed, and why: the brake map (stock 176-196 counts per m/s^2 against the shared 171, within the scatter);
 # RPM_HOLD (stock's own within 80 of the Forester's from 8 to 26 m/s).
 _OUTBACK_25_LONG: dict = {
@@ -553,6 +561,8 @@ _OUTBACK_25_LONG: dict = {
   "THROTTLE_HOLD_V": [1818, 1876, 1958, 1980, 2030, 2030, 2110, 2180, 2245, 2245, 2310, 2374, 2492, 2608, 2751, 2812, 2825],
   "THROTTLE_GAIN_V": [480, 615, 600, 895, 1250, 1550],
   "THR_DECEL_V": [0.22, 0.15, -0.17, -0.21, -0.31, -0.33, -0.34, -0.35, -0.33, -0.37, -0.39],
+  "THROTTLE_DECEL_FLOOR_BP": [5.0, 8.0, 9.0, 12.0, 16.0, 20.0, 24.0, 28.0],  # m/s
+  "THROTTLE_DECEL_FLOOR_V": [0.15, 0.25, 0.33, 0.34, 0.35, 0.33, 0.37, 0.39],  # = -THR_DECEL from 9 m/s
 }
 
 LONG_TUNE: dict = {

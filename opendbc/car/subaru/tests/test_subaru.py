@@ -715,6 +715,83 @@ class TestSubaruPreglobalPreCollision(unittest.TestCase):
       assert bool(v["PCB_Full"]) == bool(v["PCB_Full_2"]) == (frame == self.FULL), frame
 
 
+class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
+  """The pre-global camera latches Cruise_Fault when its own ACC brakes while the car is driven (a 2019 Outback 2.5i,
+  routes 20 and 21), so its brake closes the throttle; its pressure is not mirrored."""
+
+  def _interface(self):
+    car = "SUBARU_OUTBACK_PREGLOBAL_2018"
+    fingerprints = dict.fromkeys(range(7), {})
+    fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.engine, fwVersion=b'\xc4"@0\x07')]
+    CP = interfaces[car].get_params(car, fingerprints, fw, alpha_long=True, is_release=False, docs=False)
+    CP_SP = interfaces[car].get_params_sp(CP, car, fingerprints, [], alpha_long=True, is_release_sp=False, docs=False)
+    dbc = DBC[car][Bus.pt]
+    return interfaces[car](CP, CP_SP), CANPacker(dbc), CANParser(dbc, [("ES_Brake", 20), ("ES_Distance", 20)], 0)
+
+  def _drive(self, ci, packer, parser, pressure, active, accel=0.0, steps=10, v_ego=15.0):
+    frames = [CanData(*packer.make_can_msg("ES_Brake", 2, {"Brake_Pressure": pressure, "Cruise_Brake_Active": active})),
+              CanData(*packer.make_can_msg("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": 1}))]
+    ci.update([(0, frames)])
+    ci.CS.out.vEgo = v_ego
+    ci.CS.out.standstill = v_ego == 0.0
+    CC = structs.CarControl(enabled=True, longActive=True, actuators=structs.CarControl.Actuators(accel=accel)).as_reader()
+    sent = []
+    for _ in range(steps):
+      _, sends = ci.apply(CC, structs.CarControlSP(), 0)
+      sent += [CanData(addr, dat, 0) for addr, dat, bus in sends if addr in (0x160, 0x161) and bus == 0]
+    parser.update([(0, sent)])
+    return int(parser.vl["ES_Brake"]["Brake_Pressure"]), int(parser.vl["ES_Distance"]["Cruise_Throttle"])
+
+  def test_the_cameras_brake_closes_the_throttle_and_leaves_ours_alone(self):
+    ci, packer, parser = self._interface()
+    self._drive(ci, packer, parser, 0, 0)  # the parser drops the first frame after construction
+    _, throttle = self._drive(ci, packer, parser, 0, 0, accel=0.5, steps=100)
+    assert throttle > CarControllerParams.THROTTLE_INACTIVE
+    # openpilot asking to accelerate under the camera's brake: idle, and no brake of the camera's put on
+    assert self._drive(ci, packer, parser, 150, 1, accel=0.5) == (0, CarControllerParams.THROTTLE_MIN)
+    # openpilot braking: its own pressure stands, more or less than the camera's
+    ours, _ = self._drive(ci, packer, parser, 0, 0, accel=-1.5, steps=300)
+    assert ours > 0
+    assert self._drive(ci, packer, parser, ours // 2, 1, accel=-1.5) == (ours, CarControllerParams.THROTTLE_MIN)
+    assert self._drive(ci, packer, parser, ours * 2, 1, accel=-1.5) == (ours, CarControllerParams.THROTTLE_MIN)
+    # the camera lets go and the throttle comes back
+    brake, throttle = self._drive(ci, packer, parser, 0, 0, accel=0.5, steps=300)
+    assert brake == 0 and throttle > CarControllerParams.THROTTLE_INACTIVE
+
+  def test_its_pre_collision_warning_is_not_taken_for_acc_braking(self):
+    # a warning with no pressure belongs to the stock AEB latch, which takes the throttle only once it brakes
+    ci, packer, parser = self._interface()
+    self._drive(ci, packer, parser, 0, 0)
+    _, throttle = self._drive(ci, packer, parser, 0, 0, accel=0.5, steps=100)
+    frames = [CanData(*packer.make_can_msg("ES_Brake", 2, {"Brake_Pressure": 0, "Cruise_Brake_Active": 1, "PCB_Warning": 1})),
+              CanData(*packer.make_can_msg("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": 1}))]
+    ci.update([(0, frames)])
+    assert ci.CS.out.stockFcw
+    ci.CS.out.vEgo, ci.CS.out.standstill = 15.0, False
+    CC = structs.CarControl(enabled=True, longActive=True, actuators=structs.CarControl.Actuators(accel=0.5)).as_reader()
+    sent = []
+    for _ in range(10):
+      _, sends = ci.apply(CC, structs.CarControlSP(), 0)
+      sent += [CanData(addr, dat, 0) for addr, dat, bus in sends if addr in (0x160, 0x161) and bus == 0]
+    parser.update([(0, sent)])
+    assert int(parser.vl["ES_Distance"]["Cruise_Throttle"]) == throttle > CarControllerParams.THROTTLE_INACTIVE
+
+  def test_pulling_away_from_the_cameras_standstill_hold_still_opens_the_throttle(self):
+    ci, packer, parser = self._interface()
+    self._drive(ci, packer, parser, 0, 0)
+    # stopped on openpilot's brake and the camera's hold
+    self._drive(ci, packer, parser, 329, 1, accel=-2.0, steps=300, v_ego=0.0)
+    assert self._drive(ci, packer, parser, 329, 1, accel=0.1, steps=30, v_ego=0.0)[1] == CarControllerParams.THROTTLE_MIN
+    # brake off and throttle on is what the gas tap waits for, and it stays so while the hold decays
+    brake, throttle = self._drive(ci, packer, parser, 329, 1, accel=1.5, steps=300, v_ego=0.0)
+    assert brake == 0 and throttle > CarControllerParams.THROTTLE_INACTIVE
+    brake, throttle = self._drive(ci, packer, parser, 225, 1, accel=1.5, v_ego=0.3)
+    assert brake == 0 and throttle > CarControllerParams.THROTTLE_INACTIVE
+    # the camera lets go, and its next brake closes the throttle again
+    self._drive(ci, packer, parser, 0, 0, accel=1.5, v_ego=2.0)
+    assert self._drive(ci, packer, parser, 120, 1, accel=1.5, v_ego=5.0)[1] == CarControllerParams.THROTTLE_MIN
+
+
 class TestSubaruOutbackEngines(unittest.TestCase):
   def _params(self, engine_fw):
     car = "SUBARU_OUTBACK_PREGLOBAL_2018"
@@ -730,14 +807,22 @@ class TestSubaruOutbackEngines(unittest.TestCase):
     other = self._params(b'\xc4"@0\x07')
     assert not (other.safetyConfigs[0].safetyParam & SubaruSafetyFlags.PREGLOBAL_ENGINE_H6)
     assert CarControllerParams(other).THROTTLE_MAX == CarControllerParams.THROTTLE_MAX
-    # the 2.5i: the Forester's tune with its own coastdown, highway throttle gain and highway hold
+    # the 2.5i: the Forester's tune with its own coastdown, highway throttle gain, highway hold and throttle floor
     outback, forester = long_tune(other.carFingerprint, other.flags), long_tune("SUBARU_FORESTER")
     measured = {"THR_DECEL_V", "THROTTLE_GAIN_V", "THROTTLE_HOLD_V"}
+    floor = {"THROTTLE_DECEL_FLOOR_BP", "THROTTLE_DECEL_FLOOR_V"}
     for key in measured:
       assert outback[key] != forester[key], key
       assert len(outback[key]) == len(forester[key]), key
-    for key in set(forester) - measured:
+    for key in set(forester) - measured - floor:
       assert outback[key] == forester[key], key
+    # the throttle reaches its floor where the closed throttle stops slowing the car, not at the Forester's 0.7
+    for v in (9.0, 12.0, 16.0, 20.0, 24.0, 28.0):
+      floor_at = np.interp(v, outback["THROTTLE_DECEL_FLOOR_BP"], outback["THROTTLE_DECEL_FLOOR_V"])
+      assert abs(floor_at + np.interp(v, outback["THR_DECEL_BP"], outback["THR_DECEL_V"])) < 1e-6, v
+    for v in (2.0, 5.0, 8.0):
+      assert np.interp(v, outback["THROTTLE_DECEL_FLOOR_BP"], outback["THROTTLE_DECEL_FLOOR_V"]) == \
+             np.interp(v, forester["THROTTLE_DECEL_FLOOR_BP"], forester["THROTTLE_DECEL_FLOOR_V"]), v
     # it engine-brakes less than the Forester at every speed the brake shares the work at
     for v in (3.0, 5.0, 9.0, 16.0, 24.0):
       assert np.interp(v, outback["THR_DECEL_BP"], outback["THR_DECEL_V"]) > np.interp(v, forester["THR_DECEL_BP"], forester["THR_DECEL_V"]), v
@@ -767,6 +852,31 @@ class TestSubaruOutbackEngines(unittest.TestCase):
           brake = int.from_bytes(dat[0:2], "little")
     assert brake is not None
     assert abs(brake - 187) <= 10, brake
+
+  def test_the_2_5_outback_closes_its_throttle_before_it_brakes(self):
+    # at 40-46 mph it asked for brake with the throttle still more than half open (routes 1f, 22, 24)
+    car = "SUBARU_OUTBACK_PREGLOBAL_2018"
+    CP = self._params(b'\xc4"@0\x07')
+    CP_SP = interfaces[car].get_params_sp(CP, car, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release_sp=False, docs=False)
+    braked = 0
+    for v in (10.0, 15.0, 19.0, 24.0):
+      for accel in (-0.2, -0.35, -0.45, -0.55, -0.7, -1.0):
+        ci = interfaces[car](CP, CP_SP)
+        ci.update([(0, [])])
+        ci.CS.out.vEgo = v
+        parser = CANParser(DBC[car][Bus.pt], [("ES_Brake", 20), ("ES_Distance", 20)], 0)
+        CC = structs.CarControl(enabled=True, longActive=True, actuators=structs.CarControl.Actuators(accel=accel)).as_reader()
+        sent = []
+        for _ in range(200):
+          _, sends = ci.apply(CC, structs.CarControlSP(), 0)
+          sent += [CanData(addr, dat, 0) for addr, dat, bus in sends if addr in (0x160, 0x161) and bus == 0]
+        parser.update([(0, sent[:-2])])  # the parser drops the first frame after construction
+        parser.update([(0, sent[-2:])])
+        brake, throttle = int(parser.vl["ES_Brake"]["Brake_Pressure"]), int(parser.vl["ES_Distance"]["Cruise_Throttle"])
+        braked += brake > 0
+        if brake > 0:
+          assert throttle == CarControllerParams.THROTTLE_MIN, (v, accel, brake, throttle)
+    assert braked >= 8, braked
 
 
 class TestSubaruThrottleShapes(unittest.TestCase):
