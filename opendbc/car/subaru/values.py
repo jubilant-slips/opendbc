@@ -541,25 +541,15 @@ _FORESTER_PREGLOBAL_LONG: dict = {
 OUTBACK_H6_ENGINE_FW = (b'\xc4\xa3\x40\x40\x07', b'\xb4\x2b\x40\x70\x07')
 IMPREZA_2020_ENGINE_25_BYTE = 0x22
 
-# A 2019 Outback 2.5i (FB25, CVT), from 157 minutes of one owner's drives, grade-corrected with the controller's own
-# pitch. Four tables differ from the Forester's; the rest is inherited.
-# - THR_DECEL: with both pedals up the car engine-brakes about half what the Forester table credits (-0.17 to -0.39
-#   m/s^2 against -0.37 to -0.71), which left openpilot's brake short: -1.00 m/s^2 for -1.35 asked at 3-10 m/s.
-# - THROTTLE_GAIN above 11 m/s: stock's throttle above hold against the acceleration it made gives 1250 and 1550
-#   counts per m/s^2, twice the Forester's. openpilot had delivered 0.13 of a 0.32 m/s^2 request above 10 m/s.
-# - THROTTLE_HOLD from 14 m/s up: the Forester's holds 150 to 400 counts more than this car needs, so the integrator
-#   wound negative and parked the throttle part-open against a light brake at 45 mph. Fitted from stock's and
-#   openpilot's steady cruise; above 24 m/s the Forester's shape is kept, 391 counts down.
-# - THROTTLE_DECEL_FLOOR from 9 m/s up: the throttle closes before the brake takes over, as stock's does (808 whenever
-#   it brakes), instead of braking from -0.4 m/s^2 with the throttle still more than half open.
-# Unchanged: the brake map and RPM_HOLD, both within the scatter of stock's.
+# 2018-19 Outback 2.5i (FB25 CVT): lower engine braking and highway hold than Forester,
+# with THROTTLE_DECEL_FLOOR matched to -THR_DECEL from 9 m/s so throttle closes before braking.
 _OUTBACK_25_LONG: dict = {
   **_FORESTER_LONG,
   "THROTTLE_HOLD_V": [1818, 1876, 1958, 1980, 2030, 2030, 2110, 2180, 2245, 2245, 2310, 2374, 2492, 2608, 2751, 2812, 2825],
   "THROTTLE_GAIN_V": [480, 615, 600, 895, 1250, 1550],
   "THR_DECEL_V": [0.22, 0.15, -0.17, -0.21, -0.31, -0.33, -0.34, -0.35, -0.33, -0.37, -0.39],
   "THROTTLE_DECEL_FLOOR_BP": [5.0, 8.0, 9.0, 12.0, 16.0, 20.0, 24.0, 28.0],  # m/s
-  "THROTTLE_DECEL_FLOOR_V": [0.15, 0.25, 0.33, 0.34, 0.35, 0.33, 0.37, 0.39],  # = -THR_DECEL from 9 m/s
+  "THROTTLE_DECEL_FLOOR_V": [0.15, 0.25, 0.33, 0.34, 0.35, 0.33, 0.37, 0.39],
 }
 
 LONG_TUNE: dict = {
@@ -567,9 +557,7 @@ LONG_TUNE: dict = {
   CAR.SUBARU_IMPREZA:      dict(_IMPREZA_LONG),
   CAR.SUBARU_FORESTER:     dict(_FORESTER_LONG),    # hold pair measured, 2021 Forester; the rest inherited
   CAR.SUBARU_ASCENT:       dict(_ASCENT_LONG),      # hold, gains, step and coastdown measured; the rest inherited
-  # stock holds this car on the Forester's throttle and RPM within the scatter of 23 min of cruise on six cars;
-  # coastdown, highway throttle gain and highway hold measured on a 2.5i (the 3.6R takes _OUTBACK_H6_LONG, see long_tune)
-  CAR.SUBARU_OUTBACK_PREGLOBAL_2018: dict(_OUTBACK_25_LONG),
+  CAR.SUBARU_OUTBACK_PREGLOBAL_2018: dict(_OUTBACK_25_LONG),  # 3.6R selects _OUTBACK_H6_LONG in long_tune()
   # UNMEASURED - inherited: the pre-global port as the 2018-19 Outback drives it
   CAR.SUBARU_OUTBACK_PREGLOBAL: dict(_FORESTER_LONG),
   CAR.SUBARU_LEGACY_PREGLOBAL: dict(_FORESTER_LONG),

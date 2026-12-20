@@ -397,14 +397,9 @@ def create_preglobal_es_distance(packer, cruise_button, es_distance_msg, long_en
 
   if long_enabled:
     values["Cruise_Throttle"] = cruise_throttle
-    # Signal1 is not a flag but the throttle's top bits, which stock EyeSight always holds at 1. Under openpilot the
-    # camera's own request, not obeyed, winds past 8191 and carries into 2, and the ECM then reads openpilot's
-    # throttle 8192 higher: full throttle. The panda refuses anything but 1.
+    # Signal1 holds the upper throttle bits (stock is always 1; 2 commands full throttle).
     values["Signal1"] = 1
-    # Signal2's low bit is "below about 20 mph"; its high bit is the camera calling off its own ACC, which the car
-    # obeys at once. The camera does that below about 15 mph without a lead of its own, where stock never drives and
-    # openpilot does. While openpilot is engaged it decides: the brake pedal and the cancel button still reach the
-    # car directly, and openpilot's own cancel is Cruise_Button.
+    # Signal2 bit 1 is camera low-speed ACC cancel; keep only bit 0 (<20 mph flag) while engaged.
     if engaged:
       values["Signal2"] = int(es_distance_msg["Signal2"]) & 1
     values["Cruise_Brake_Active"] = brake_cmd
@@ -448,7 +443,6 @@ def create_preglobal_brake_type(packer, brake_type_msg, cam_brake_active, cam_br
   ]}
 
   values["Brake_Cruise_On"] = int(cam_brake_active)
-  # lit when the camera asked for them, as stock's would be; the car's own (the driver's pedal, openpilot's rule) stay lit
   values["Brake_Light"] = int(bool(brake_type_msg["Brake_Light"]) or bool(cam_brake_lamps))
 
   addr, dat, bus = packer.make_can_msg("Brake_Type", CanBus.camera, values)

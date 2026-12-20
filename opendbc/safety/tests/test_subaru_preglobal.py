@@ -161,7 +161,6 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
     return self.packer.make_can_msg_safety("ES_Distance", 0, {"Cruise_Throttle": gas, "Signal1": signal1})
 
   def test_gas_signal1(self):
-    """Signal1 is the throttle's top bits: stock always holds 1 there, and the ECM reads 2 as full throttle."""
     for controls_allowed in (False, True):
       self.safety.set_controls_allowed(controls_allowed)
       gases = (self.INACTIVE_GAS, self.MAX_GAS) if controls_allowed else (self.INACTIVE_GAS,)

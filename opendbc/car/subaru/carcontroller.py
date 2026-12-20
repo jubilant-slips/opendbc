@@ -346,9 +346,7 @@ class CarController(CarControllerBase, SnGCarController, CameraCopiesController)
       # that stops matching its own ES_Brake. Under openpilot longitudinal the panda keeps the car's frame
       # from the camera and each one is relayed here, once and in order, saying what the camera asked for.
       if self.CP.openpilotLongitudinalControl:
-        # Its brake lamps too: the camera latches Cruise_Fault about a second after it asks for them while Brake_Type
-        # says they are off, as when openpilot brakes more gently than the camera's own ACC wants. Driving against
-        # its brake is not something it checks.
+        # Camera latches Cruise_Fault if its brake-lamp request goes unanswered in Brake_Type.
         cam_brake_active = CS.es_brake_msg["Cruise_Brake_Active"]
         cam_brake_lamps = CS.es_brake_msg["Cruise_Brake_Lights"]
         for brake_type_msg in self.unrelayed("Brake_Type", CS):

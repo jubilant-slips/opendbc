@@ -757,10 +757,6 @@ class TestSubaruPreglobalPreCollision(unittest.TestCase):
 
 
 class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
-  """The pre-global camera's own ACC keeps braking behind a lead under openpilot longitudinal. openpilot drives regardless:
-  its brake is neither copied nor obeyed (a 2019 Outback 2.5i took 6.7 s of throttle to 3472 under 858 of it without a
-  fault); what the camera does check, its brake lamps, is answered in the Brake_Type copy."""
-
   def _interface(self):
     car = "SUBARU_OUTBACK_PREGLOBAL_2018"
     fingerprints = dict.fromkeys(range(7), {})
@@ -785,22 +781,19 @@ class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
     parser.update([(0, sent)])
     return int(parser.vl["ES_Brake"]["Brake_Pressure"]), int(parser.vl["ES_Distance"]["Cruise_Throttle"])
 
-  def test_preglobal_camera_acc_brake_ignored(self):
+  def test_camera_acc_brake_ignored(self):
     ci, packer, parser = self._interface()
-    self._drive(ci, packer, parser, 0, 0)  # the parser drops the first frame after construction
+    self._drive(ci, packer, parser, 0, 0)
     _, throttle = self._drive(ci, packer, parser, 0, 0, accel=0.5, steps=100)
     assert throttle > CarControllerParams.THROTTLE_INACTIVE
-    # openpilot asking to accelerate under the camera's brake: its own throttle, and none of the camera's brake
     for cam in (20, 150, 858):
       assert self._drive(ci, packer, parser, cam, 1, accel=0.5) == (0, throttle), cam
-    # openpilot braking: its own pressure stands, more or less than the camera's
     ours, _ = self._drive(ci, packer, parser, 0, 0, accel=-1.5, steps=300)
     assert ours > 0
     assert self._drive(ci, packer, parser, ours // 2, 1, accel=-1.5)[0] == ours
     assert self._drive(ci, packer, parser, ours * 2, 1, accel=-1.5)[0] == ours
 
-  def test_preglobal_low_speed_cancel_held_while_engaged(self):
-    # below ~15 mph without a lead of its own the camera sets Signal2's high bit, and the car drops cruise on it
+  def test_low_speed_cancel_mask(self):
     ci, packer, _ = self._interface()
     counter = itertools.count()
     for enabled, long_active in ((True, True), (True, False), (False, False)):
@@ -812,15 +805,14 @@ class TestSubaruPreglobalCameraAccBrake(unittest.TestCase):
         ci.CS.out.vEgo, ci.CS.out.standstill = 4.0, False
         CC = structs.CarControl(enabled=enabled, longActive=long_active).as_reader()
         sent = []
-        for _ in range(10):  # ES_Distance goes out every few frames
+        for _ in range(10):
           _, sends = ci.apply(CC, structs.CarControlSP(), 0)
           sent += [dat for addr, dat, bus in sends if addr == 0x161 and bus == 0]
         dat = sent[-1]
         want = cam_signal2 & 1 if enabled else cam_signal2
-        assert (dat[2] >> 1) & 0x7 == want, (enabled, long_active, cam_signal2)  # Signal2: bits 17-19
+        assert (dat[2] >> 1) & 0x7 == want, (enabled, long_active, cam_signal2)
 
-  def test_preglobal_pcb_warning_not_acc_brake(self):
-    # a warning with no pressure belongs to the stock AEB latch, which takes the throttle only once it brakes
+  def test_pcb_warning_throttle(self):
     ci, packer, parser = self._interface()
     self._drive(ci, packer, parser, 0, 0)
     _, throttle = self._drive(ci, packer, parser, 0, 0, accel=0.5, steps=100)
@@ -861,7 +853,6 @@ class TestSubaruOutbackEngines(unittest.TestCase):
     assert long_tune(other.carFingerprint, other.flags) == long_tune("SUBARU_FORESTER")
 
   def test_outback_25_tune(self):
-    # the 2018-19 2.5i: the Forester's tune with its own coastdown, highway throttle gain, highway hold and throttle floor
     other = self._params(b'\xc4"@0\x07', "SUBARU_OUTBACK_PREGLOBAL_2018")
     outback, forester = long_tune(other.carFingerprint, other.flags), long_tune("SUBARU_FORESTER")
     measured = {"THR_DECEL_V", "THROTTLE_GAIN_V", "THROTTLE_HOLD_V"}
@@ -871,27 +862,21 @@ class TestSubaruOutbackEngines(unittest.TestCase):
       assert len(outback[key]) == len(forester[key]), key
     for key in set(forester) - measured - floor:
       assert outback[key] == forester[key], key
-    # the throttle reaches its floor where the closed throttle stops slowing the car, not at the Forester's 0.7
     for v in (9.0, 12.0, 16.0, 20.0, 24.0, 28.0):
       floor_at = np.interp(v, outback["THROTTLE_DECEL_FLOOR_BP"], outback["THROTTLE_DECEL_FLOOR_V"])
       assert abs(floor_at + np.interp(v, outback["THR_DECEL_BP"], outback["THR_DECEL_V"])) < 1e-6, v
     for v in (2.0, 5.0, 8.0):
       assert np.interp(v, outback["THROTTLE_DECEL_FLOOR_BP"], outback["THROTTLE_DECEL_FLOOR_V"]) == \
              np.interp(v, forester["THROTTLE_DECEL_FLOOR_BP"], forester["THROTTLE_DECEL_FLOOR_V"]), v
-    # it engine-brakes less than the Forester at every speed the brake shares the work at
     for v in (3.0, 5.0, 9.0, 16.0, 24.0):
       assert np.interp(v, outback["THR_DECEL_BP"], outback["THR_DECEL_V"]) > np.interp(v, forester["THR_DECEL_BP"], forester["THR_DECEL_V"]), v
-    # it holds speed on less throttle from 14 m/s up, never less than idle's 1818, and never less at a higher speed
     hold = outback["THROTTLE_HOLD_V"]
     assert hold[:4] == forester["THROTTLE_HOLD_V"][:4]
     assert all(o < f for o, f in zip(hold[4:], forester["THROTTLE_HOLD_V"][4:], strict=True))
     assert hold == sorted(hold) and min(hold) == CarControllerParams.THROTTLE_INACTIVE
-    # and the throttle tables it shares with the panda's limits are untouched
     assert (outback["THROTTLE_MAX_BP"], outback["THROTTLE_MAX_V"]) == (forester["THROTTLE_MAX_BP"], forester["THROTTLE_MAX_V"])
 
   def test_outback_25_brake_sizing(self):
-    # -1.35 m/s^2 at 6 m/s on the flat: the 2.5i's closed throttle makes about -0.26 of it, so the brake is sized for
-    # the other -1.09 (187 counts on the shared map), not the -0.79 the Forester's -0.56 credit left it (135)
     car = "SUBARU_OUTBACK_PREGLOBAL_2018"
     CP = self._params(b'\xc4"@0\x07', car)
     CP_SP = interfaces[car].get_params_sp(CP, car, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release_sp=False, docs=False)
@@ -909,7 +894,6 @@ class TestSubaruOutbackEngines(unittest.TestCase):
     assert abs(brake - 187) <= 10, brake
 
   def test_outback_25_throttle_floor(self):
-    # at 40-46 mph it asked for brake with the throttle still more than half open
     car = "SUBARU_OUTBACK_PREGLOBAL_2018"
     CP = self._params(b'\xc4"@0\x07')
     CP_SP = interfaces[car].get_params_sp(CP, car, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release_sp=False, docs=False)
@@ -925,7 +909,7 @@ class TestSubaruOutbackEngines(unittest.TestCase):
         for _ in range(200):
           _, sends = ci.apply(CC, structs.CarControlSP(), 0)
           sent += [CanData(addr, dat, 0) for addr, dat, bus in sends if addr in (0x160, 0x161) and bus == 0]
-        parser.update([(0, sent[:-2])])  # the parser drops the first frame after construction
+        parser.update([(0, sent[:-2])])
         parser.update([(0, sent[-2:])])
         brake, throttle = int(parser.vl["ES_Brake"]["Brake_Pressure"]), int(parser.vl["ES_Distance"]["Cruise_Throttle"])
         braked += brake > 0
@@ -1138,7 +1122,6 @@ class TestSubaruEsDistanceSafetyFields(unittest.TestCase):
     self.assertEqual(parser.vl["ES_Distance"]["Cruise_Fault"], 0)
 
   def test_preglobal_es_distance_signal1(self):
-    # the camera's own request carries into Signal1 = 2 under openpilot, and the ECM reads that as full throttle
     from opendbc.car.subaru.subarucan import create_preglobal_es_distance
     packer = CANPacker("subaru_outback_2015_generated")
     parser = CANParser("subaru_outback_2015_generated", [("ES_Distance", 20)], 0)
