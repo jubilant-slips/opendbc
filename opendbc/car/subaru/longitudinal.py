@@ -16,7 +16,7 @@ THROTTLE_INACTIVE = CarControllerParams.THROTTLE_INACTIVE
 BRAKE_MAX = CarControllerParams.BRAKE_MAX
 
 # Same curve as SUBARU_PG_MAX_GAS_LOOKUP in safety/modes/subaru_preglobal.h
-THROTTLE_MAX: Table = ([0., 15., 29.], [2618, 3514, 4250])
+THROTTLE_MAX: Table = ([2., 5., 29.], [2550, 2916, 4250])
 THROTTLE_MAX_ABS = 4100
 
 ACCEL_RATE_LIMIT = 4.0 * DT_CTRL     # m/s^2 per frame
@@ -67,7 +67,8 @@ class LongTune:
 # A car needs an entry here to enable openpilot longitudinal, one for each engine
 LONG_TUNE: dict[str, tuple[LongTune, ...]] = {
   CAR.SUBARU_OUTBACK_PREGLOBAL_2018: (
-    # 2.5i. throttle_hold, throttle_gain, coast_accel and throttle_closed_decel were measured on a 2019 car.
+    # 2.5i. throttle_hold, throttle_gain, coast_accel, throttle_closed_decel and the throttle below 3 m/s
+    # were measured on a 2019 car.
     # The rest is from a 2021 Forester, which has a similar 2.5L engine and CVT.
     LongTune(
       engine_fw=(b'\xc4"@0\x07',),
@@ -75,8 +76,8 @@ LONG_TUNE: dict[str, tuple[LongTune, ...]] = {
       ki=([0., 5., 35.], [0.25, 0.25, 0.2]),
       throttle_hold=([0., 8., 10., 12., 14., 16., 18., 20., 22., 24., 26., 28., 30., 32., 34., 36., 38.],
                      [1818, 1876, 1958, 1980, 2030, 2030, 2110, 2180, 2245, 2245, 2310, 2374, 2492, 2608, 2751, 2812, 2825]),
-      throttle_gain=([3., 5.5, 8., 11., 15.5, 21.5], [480, 615, 600, 895, 1250, 1550]),
-      throttle_step=([3., 5.5, 8., 11., 15.5], [173, 222, 447, 300, 0]),
+      throttle_gain=([1.5, 3., 5.5, 8., 11., 15.5, 21.5], [410, 440, 615, 600, 895, 1250, 1550]),
+      throttle_step=([1.5, 3., 5.5, 8., 11., 15.5], [0, 173, 222, 447, 300, 0]),
       coast_accel=([0., 1., 3., 5., 7., 9., 12., 16., 20., 24., 28.],
                    [0.22, 0.15, -0.17, -0.21, -0.31, -0.33, -0.34, -0.35, -0.33, -0.37, -0.39]),
       throttle_closed_decel=([5., 8., 9., 12., 16., 20., 24., 28.], [0.15, 0.25, 0.33, 0.34, 0.35, 0.33, 0.37, 0.39]),

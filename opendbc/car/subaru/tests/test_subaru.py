@@ -128,6 +128,12 @@ class TestSubaruPreglobalLong(unittest.TestCase):
     # more throttle to hold speed uphill
     self.assertGreater(self._control(0., 20., 400, pitch=0.05)["ES_Distance"]["Cruise_Throttle"], interp(20., self.tune.throttle_hold))
 
+  def test_pull_away(self):
+    # throttle for 1 m/s^2 on a flat road, from 22 pull-aways of a 2019 Outback. They differ by
+    # about 0.2 m/s^2, or 100 of throttle.
+    for v_ego, throttle in ((1., 2190), (1.5, 2208), (2.15, 2246), (2.85, 2430)):
+      self.assertAlmostEqual(throttle, self._control(1., v_ego, 200)["ES_Distance"]["Cruise_Throttle"], delta=100)
+
   def test_stop_and_go(self):
     # the brake finishes the stop, and is off before the throttle opens
     self.assertGreater(self._control(-0.5, 0.5, 200)["ES_Brake"]["Brake_Pressure"], 100)
