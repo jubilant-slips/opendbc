@@ -84,7 +84,7 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
   MAX_RPM = 3600
 
   def _max_gas(self, speed):
-    return min(int(np.interp(speed + 1., [0., 15., 29.], [2618., 3514., 4250.])), 4100)
+    return min(int(np.interp(speed + 1., [2., 5., 29.], [2550., 2916., 4250.])), 4100)
 
   def setUp(self):
     super().setUp()
@@ -112,7 +112,7 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
 
   def test_max_gas_follows_speed(self):
     self.safety.set_controls_allowed(True)
-    for speed in (0., 5., 10., 20., 35.):
+    for speed in (0., 1., 2., 5., 10., 20., 35.):
       self._reset_speed_measurement(speed * CV.MS_TO_KPH)
       limit = self._max_gas(self.safety.get_vehicle_speed_max())
       self.assertTrue(self._tx(self._send_gas_msg(limit)), speed)

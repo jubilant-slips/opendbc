@@ -70,8 +70,8 @@ static LongitudinalLimits subaru_pg_long_limits(void) {
   // Holding speed takes more throttle the faster the car goes, so a flat limit is too loose at low speed.
   // This keeps every car with a longitudinal tune under 2 m/s^2; check it before adding one.
   const struct lookup_t SUBARU_PG_MAX_GAS_LOOKUP = {
-    {0.0f, 15.0f, 29.0f},          // m/s
-    {2618.0f, 3514.0f, 4250.0f},
+    {2.0f, 5.0f, 29.0f},           // m/s
+    {2550.0f, 2916.0f, 4250.0f},
   };
   // 1 m/s fudge, so a frame openpilot already clipped isn't refused on an older speed sample
   const float fudged_speed = vehicle_speed_ms(safety.vehicle_speed.max) + 1.0f;
