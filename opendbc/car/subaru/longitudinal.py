@@ -150,9 +150,9 @@ class PreglobalLongController:
     precharge = cam["Cruise_Brake_Active"] and not CS.out.cruiseState.enabled
     aeb_event = bool(cam["PCB_Braking"] or cam["PCB_Warning"] or cam["PCB_Warning_2"] or precharge)
     if self.stock_aeb:
-      self.stock_aeb = (aeb_event and cam_brake > 0) or cam_brake > self.brake_sent
+      self.stock_aeb = (aeb_event and (cam_brake > 0 or self.brake_sent == 0)) or cam_brake > self.brake_sent
     else:
-      self.stock_aeb = aeb_event and cam_brake > 0 and cam_brake >= self.brake_sent
+      self.stock_aeb = aeb_event and cam_brake >= self.brake_sent
 
   def update_actuators(self, accel_cmd: float, v_ego: float, standstill: bool):
     tune = self.tune
