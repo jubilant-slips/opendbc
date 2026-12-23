@@ -22,18 +22,17 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
 
     self.angle_rate_calulator = CanSignalRateCalculator(50)
 
-    # this update's messages that openpilot relays, from the car to the camera and ES_DashStatus the other way
-    self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": [], "ES_DashStatus": []}
+    # this update's messages from the car that openpilot relays to the camera
+    self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": []}
 
-    # Tell the camera that cruise is off, so that it has no gas request of its own if the comma loses power while driving.
-    # Its messages then have no set speed of their own, so take that from the car, which counts the button presses itself.
+    # Tell the camera that cruise is off, so that its own gas request doesn't build up and reach the car if the comma
+    # loses power. Its messages then have no set speed or cruise state, so the dash gets those from openpilot and the car.
     self.eyesight_cruise_off = bool(CP.flags & SubaruFlags.PREGLOBAL and CP.openpilotLongitudinalControl and
                                     CP_SP.flags & SubaruFlagsSP.EYESIGHT_CRUISE_OFF)
     if self.eyesight_cruise_off:
-      self.relay_msgs["CruiseControl"] = []
-
-    self.set_speed_ctrl = SetSpeed(can_hold_resume=self.eyesight_cruise_off)
-    self.set_speed = 0  # in the units of the dash
+      self.relay_msgs |= {"CruiseControl": [], "ES_DashStatus": []}
+    self.set_speed_ctrl = SetSpeed()
+    self.set_speed = 0  # openpilot's, in the units of the dash
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -138,12 +137,12 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
         ret.stockFcw = bool(self.es_brake_msg["PCB_Warning"] or self.es_brake_msg["PCB_Warning_2"])
         ret.stockAeb = bool(self.es_brake_msg["PCB_Braking"]) and self.es_brake_msg["Brake_Pressure"] != 0
 
-        is_metric = cp.vl["Dash_State2"]["UNITS"] == 0
-        speed_conv = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
-        stock_set_speed = cp.vl["Engine_Temp"]["Saved_Speed"] if self.eyesight_cruise_off else cp_cam.vl["ES_DashStatus"]["Cruise_Set_Speed"]
-        self.set_speed = self.set_speed_ctrl.update(int(stock_set_speed), ret.cruiseState.enabled,
-                                                    int(self.cruise_button), ret.vEgo / speed_conv, ret.gasPressed, is_metric)
-        ret.cruiseState.speed = self.set_speed * speed_conv
+        if self.eyesight_cruise_off:
+          is_metric = cp.vl["Dash_State2"]["UNITS"] == 0
+          speed_conv = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
+          self.set_speed = self.set_speed_ctrl.update(int(cp.vl["Engine_Temp"]["Saved_Speed"]), ret.cruiseState.enabled,
+                                                      int(self.cruise_button), ret.vEgo / speed_conv, ret.gasPressed, is_metric)
+          ret.cruiseState.speed = self.set_speed * speed_conv
 
         for name in self.relay_msgs:
           parser = cp_cam if name == "ES_DashStatus" else cp

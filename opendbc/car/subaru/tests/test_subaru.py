@@ -132,7 +132,7 @@ class TestSubaruPreglobalLong(unittest.TestCase):
     self.assertGreater(self._control(0., 20., 400, pitch=0.05)["ES_Distance"]["Cruise_Throttle"], interp(20., self.tune.throttle_hold))
 
   def test_hold_low_speed(self):
-    # the lowest set speed is 5 mph. Small requests, up and down, must not switch the throttle.
+    # as in slow traffic. Small requests, up and down, must not switch the throttle.
     for v_ego in (4.5 * CV.MPH_TO_MS, 5. * CV.MPH_TO_MS, 6.5 * CV.MPH_TO_MS):
       self._control(-0.1, v_ego, 200)
       accels = np.concatenate([np.arange(-0.1, 0.5, 0.01), np.arange(0.5, -0.1, -0.01)]).tolist()
@@ -240,8 +240,7 @@ class TestSubaruPreglobalLong(unittest.TestCase):
       self.assertEqual(int(dat[:2], 16) or 5, subarucan.create_preglobal_throttle(self.packer, v, 5)[1][0])
     for dat in ("00002319a4000a00", "0000231404000f00", "ffffffffffffffff"):
       v = parse("ES_DashStatus", 0x166, dat)
-      self.assertEqual(dat, subarucan.create_preglobal_es_dashstatus(self.packer, v, v["Cruise_Set_Speed"])[1].hex())
-      self.assertEqual(dat[:6] + "0f" + dat[8:], subarucan.create_preglobal_es_dashstatus(self.packer, v, 15)[1].hex())
+      self.assertEqual(dat, subarucan.create_preglobal_es_dashstatus(self.packer, v, v["Cruise_Set_Speed"], v["Cruise_Activated_Dash"])[1].hex())
 
   def test_relay_to_camera(self):
     # every message once and in order, whatever the timing, carrying the camera's own brake request

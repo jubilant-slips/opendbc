@@ -105,15 +105,14 @@ class CarController(CarControllerBase, SnGCarController):
           can_sends.append(subarucan.create_preglobal_brake_type(self.packer, msg, CS.es_brake_msg))
         for msg in self.unrelayed("Throttle", CS):
           can_sends.append(subarucan.create_preglobal_throttle(self.packer, msg, self.long.gas_tap))
-        # the dash shows openpilot's set speed, which can differ from the camera's
-        cruise_activated = CS.out.cruiseState.enabled if CS.eyesight_cruise_off else None
-        for msg in self.unrelayed("ES_DashStatus", CS):
-          can_sends.append(subarucan.create_preglobal_es_dashstatus(self.packer, msg, CS.set_speed, cruise_activated))
 
-        # no counter in this one, but it's a new list every update
-        if CS.eyesight_cruise_off and CS.relay_msgs["CruiseControl"] is not self.cruise_control_msgs_last:
-          self.cruise_control_msgs_last = CS.relay_msgs["CruiseControl"]
-          can_sends.extend(subarucan.create_preglobal_cruise_control(self.packer, msg) for msg in self.cruise_control_msgs_last)
+        if CS.eyesight_cruise_off:
+          for msg in self.unrelayed("ES_DashStatus", CS):
+            can_sends.append(subarucan.create_preglobal_es_dashstatus(self.packer, msg, CS.set_speed, CS.out.cruiseState.enabled))
+          # no counter in this one, but it's a new list every update
+          if CS.relay_msgs["CruiseControl"] is not self.cruise_control_msgs_last:
+            self.cruise_control_msgs_last = CS.relay_msgs["CruiseControl"]
+            can_sends.extend(subarucan.create_preglobal_cruise_control(self.packer, msg) for msg in self.cruise_control_msgs_last)
 
       if self.frame % 5 == 0:
         # 1 = main, 2 = set shallow, 3 = set deep, 4 = resume shallow, 5 = resume deep

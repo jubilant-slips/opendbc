@@ -71,9 +71,9 @@ class TestSubaruPreglobalStopAndGoSafety(TestSubaruPreglobalSafety):
 class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTorqueSafety, common.LongitudinalGasBrakeSafetyTest):
   SAFETY_PARAM = SubaruSafetyFlags.PREGLOBAL_REVERSED_DRIVER_TORQUE | SubaruSafetyFlags.LONG
 
-  TX_MSGS = TestSubaruPreglobalSafety.TX_MSGS + [[0x160, 0], [0x162, 0], [0x166, 0], [0xD3, 2], [0x140, 2]]
-  RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162, 0x166), 2: (0xD3, 0x140)}
-  FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164, 0x166], 0: [0xD3, 0x140]}
+  TX_MSGS = TestSubaruPreglobalSafety.TX_MSGS + [[0x160, 0], [0x162, 0], [0xD3, 2], [0x140, 2]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162), 2: (0xD3, 0x140)}
+  FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164], 0: [0xD3, 0x140]}
 
   MIN_GAS = 808
   INACTIVE_GAS = 1818
@@ -82,8 +82,6 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
   MAX_BRAKE = 600
   MAX_POSSIBLE_BRAKE = 2**16
   MAX_RPM = 3600
-
-  DASH_COPY_BITS = tuple(range(24, 32))  # that may differ from the camera's
 
   def _max_gas(self, speed):
     return min(int(np.interp(speed + 1., [2., 5., 29.], [2550., 2916., 4250.])), 4100)
@@ -145,27 +143,6 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
         self._rx(self._throttle_msg(0, pedal))
       for pedal in range(256):
         self.assertEqual(pedal in pedals, self._tx(self._throttle_msg(2, pedal)), pedal)
-
-  def _dash_status_msg(self, bus, dat):
-    return libsafety_py.make_CANPacket(0x166, bus, dat.to_bytes(8, "little"))
-
-  def test_dash_status_copy(self):
-    # from a 2019 Outback, set speed 25
-    camera = int.from_bytes(bytes.fromhex("00002319a4000a00"), "little")
-    set_speed = 0xFF << 24
-    for controls_allowed in (False, True):
-      self.safety.set_controls_allowed(controls_allowed)
-      for _ in range(2):
-        self._rx(self._dash_status_msg(2, camera))
-      # any set speed, and nothing else that the camera didn't send
-      for speed in range(256):
-        self.assertTrue(self._tx(self._dash_status_msg(0, camera & ~set_speed | speed << 24)))
-      for bit in range(64):
-        self.assertEqual(bit in self.DASH_COPY_BITS, self._tx(self._dash_status_msg(0, camera ^ (1 << bit))), bit)
-      # the copy can be one camera message old
-      for new, seen in ((camera ^ 1, True), (camera ^ 2, False)):
-        self._rx(self._dash_status_msg(2, new))
-        self.assertEqual(seen, self._tx(self._dash_status_msg(0, camera)))
 
   def test_hold_release_gas_tap(self):
     for _ in range(10):
@@ -314,14 +291,40 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
 class TestSubaruPreglobalEyeSightCruiseOffSafety(TestSubaruPreglobalLongitudinalSafety):
   _safety_param_sp = SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF
 
-  TX_MSGS = TestSubaruPreglobalLongitudinalSafety.TX_MSGS + [[0x144, 2]]
+  TX_MSGS = TestSubaruPreglobalLongitudinalSafety.TX_MSGS + [[0x144, 2], [0x166, 0]]
   RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162, 0x166), 2: (0xD3, 0x140, 0x144)}
   FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164, 0x166], 0: [0xD3, 0x140, 0x144]}
 
   # from a 2019 Outback, with cruise on
   CAR_CRUISE_ON = int.from_bytes(bytes.fromhex("08015b5988a80340"), "little")
   PARITY, ACTIVATED = 1 << 8, 1 << 49
-  DASH_COPY_BITS = (17, *range(24, 32))
+  DASH_COPY_BITS = (17, *range(24, 32))  # that may differ from the camera's
+
+  def _dash_status_msg(self, bus, dat):
+    return libsafety_py.make_CANPacket(0x166, bus, dat.to_bytes(8, "little"))
+
+  def test_dash_status_copy(self):
+    # from a 2019 Outback, set speed 25
+    camera = int.from_bytes(bytes.fromhex("00002319a4000a00"), "little")
+    set_speed = 0xFF << 24
+    for controls_allowed in (False, True):
+      self.safety.set_controls_allowed(controls_allowed)
+      for _ in range(2):
+        self._rx(self._dash_status_msg(2, camera))
+      # any set speed, and nothing else that the camera didn't send
+      for speed in range(256):
+        self.assertTrue(self._tx(self._dash_status_msg(0, camera & ~set_speed | speed << 24)))
+      for bit in range(64):
+        self.assertEqual(bit in self.DASH_COPY_BITS, self._tx(self._dash_status_msg(0, camera ^ (1 << bit))), bit)
+      # the copy can be one camera message old
+      for new, seen in ((camera ^ 1, True), (camera ^ 2, False)):
+        self._rx(self._dash_status_msg(2, new))
+        self.assertEqual(seen, self._tx(self._dash_status_msg(0, camera)))
+      # and then has to match that one just as closely
+      for dat in (camera, camera ^ 1 << 40):
+        self._rx(self._dash_status_msg(2, dat))
+      for bit in range(64):
+        self.assertEqual(bit in (*self.DASH_COPY_BITS, 40), self._tx(self._dash_status_msg(0, camera ^ (1 << bit))), bit)
 
   def _cruise_control_msg(self, bus, dat):
     return libsafety_py.make_CANPacket(0x144, bus, dat.to_bytes(8, "little"))
@@ -381,6 +384,9 @@ class TestSubaruPreglobalEyeSightCruiseOffSafety(TestSubaruPreglobalLongitudinal
     self._rx(self._cruise_control_msg(0, self.CAR_CRUISE_ON))
     self.assertFalse(self._tx(self._cruise_control_msg(2, self.CAR_CRUISE_ON & ~self.ACTIVATED)))
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x144))
+    self._rx(self._dash_status_msg(2, 0))
+    self.assertFalse(self._tx(self._dash_status_msg(0, 0)))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x166))
 
 
 if __name__ == "__main__":

@@ -396,10 +396,9 @@ def create_preglobal_cruise_control(packer, cruise_control_msg):
   return addr, preglobal_odd_parity(dat, 8), bus
 
 
-def create_preglobal_es_dashstatus(packer, es_dashstatus_msg, set_speed, cruise_activated=None):
-  values = {**es_dashstatus_msg, "Cruise_Set_Speed": set_speed}
-  if cruise_activated is not None:
-    values["Cruise_Activated_Dash"] = cruise_activated
+def create_preglobal_es_dashstatus(packer, es_dashstatus_msg, set_speed, cruise_activated):
+  # the camera's own message, except that the dash shows the car's cruise and openpilot's set speed
+  values = {**es_dashstatus_msg, "Cruise_Set_Speed": set_speed, "Cruise_Activated_Dash": cruise_activated}
   return packer.make_can_msg("ES_DashStatus", CanBus.main, values)
 
 

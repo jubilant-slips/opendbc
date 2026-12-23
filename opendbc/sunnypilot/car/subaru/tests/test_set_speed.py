@@ -69,8 +69,6 @@ class Car:
 
 
 class TestSetSpeed(unittest.TestCase):
-  CAMERA_AFTER_ONE_DOWN_AND_UP = 25  # from 20, while openpilot's is 20
-
   def setUp(self):
     self._reset()
 
@@ -81,8 +79,9 @@ class TestSetSpeed(unittest.TestCase):
 
   def _run(self, button, frames):
     for _ in range(frames):
-      self.car.update(button)
+      # the car reports its state late, and gets the button after openpilot has seen it
       self.speed = self.set_speed.update(self.car.reported_speed, self.car.history[0], button, self.car.v_ego, self.car.gas, False)
+      self.car.update(0 if self.set_speed.hold_resume else button)
     return self.speed
 
   def _press(self, button, frames=TAP):
@@ -95,6 +94,10 @@ class TestSetSpeed(unittest.TestCase):
   def _disengage(self):
     self.car.disengage()
     return self._run(0, 50)
+
+  def _check_in_sync(self):
+    self.assertEqual(max(self.speed, 20), self.car.camera_speed)
+    self.assertEqual(self.speed < 20, self.set_speed.target is not None)
 
   def test_same_steps_down_and_up(self):
     self._reset(camera_speed=35)
@@ -125,17 +128,21 @@ class TestSetSpeed(unittest.TestCase):
         self.assertIsNone(self.set_speed.target)
 
   def test_set_with_gas_below_the_camera(self):
-    # openpilot at 15, the camera at 30
-    for v_ego, expected, camera_speed in ((17., 17, 25), (25., 25, 25), (30., 30, 25), (40., 40, 40)):
+    # should not happen, but they get back in sync if the car's set speed is higher while openpilot's is below 20
+    for v_ego, gas in ((14., False), (17., True), (25., True), (30., True), (40., True)):
       self._reset()
       self._press(SET)
       self.car.camera_speed = 30
       self.assertEqual(15, self._run(0, 20))
-      self.car.gas = True
-      self.car.v_ego = v_ego
-      self.assertEqual(expected, self._press(SET), v_ego)
-      self.assertEqual(camera_speed, self.car.camera_speed, v_ego)
-      self.assertEqual((expected // 5 + 1) * 5, self._press(RES), v_ego)
+      self.car.gas, self.car.v_ego = gas, v_ego
+      self.assertLessEqual(self._press(SET), max(v_ego, 15))
+      self.assertLessEqual(self.speed, self.car.camera_speed)
+      self.car.gas = False
+      self._run(0, 120)
+      self._taps(SET, 4)
+      self._check_in_sync()
+      self._taps(RES, 5)
+      self._check_in_sync()
 
   def test_set_without_going_faster(self):
     self._press(SET)
@@ -163,7 +170,7 @@ class TestSetSpeed(unittest.TestCase):
     self.car.v_ego = 14.
     self._press(SET)
     self._press(RES)
-    self.assertEqual((20, self.CAMERA_AFTER_ONE_DOWN_AND_UP), (self.speed, self.car.camera_speed))
+    self.assertEqual((20, 20), (self.speed, self.car.camera_speed))
     self.car.gas = True
     self._run(0, 20)
     self.car.gas = False
@@ -212,39 +219,28 @@ class TestSetSpeed(unittest.TestCase):
     self.assertIsNone(self.set_speed.target)
 
   def test_back_to_the_camera(self):
-    # openpilot's set speed is lower than the camera's until the camera takes a new one
-    self._press(SET)
-    self.assertEqual([20, 25, 30], self._taps(RES, 3))
-    self.assertEqual(35, self.car.camera_speed)
-    self._disengage()
-    self.assertEqual(30, self._press(RES))
-    self._disengage()
-    self.car.v_ego = 42.
-    self.assertEqual(42, self._press(SET))
-    self.assertIsNone(self.set_speed.target)
+    self._taps(SET, 3)
+    for expected, car in ((10, 20), (15, 20), (20, 20), (25, 25), (30, 30)):
+      self.assertEqual(expected, self._press(RES))
+      self.assertEqual(car, self.car.camera_speed)
 
   def test_no_jump_when_engaging_above_the_camera_minimum(self):
-    # the camera sends its previous set speed for a moment, which was seen jumping from 20 to 35 and then to 22
+    # the car's set speed is never above openpilot's, so SET goes straight to the current speed
     for v_ego in (20., 22., 33., 50.):
-      for frames in (4, TAP, 16):
-        self._reset()
-        self._press(SET)
-        self._taps(RES, 3)
-        self.assertEqual((30, 35), (self.speed, self.car.camera_speed))
-        self._disengage()
-        self.car.v_ego = v_ego
-        speeds = [self._run(SET, 1) for _ in range(frames)] + [self._run(0, 1) for _ in range(60)]
-        changes = [speed for i, speed in enumerate(speeds) if i == 0 or speed != speeds[i - 1]]
-        self.assertEqual([30, round(v_ego)], changes)
+      self._reset()
+      self._press(SET)
+      self._taps(RES, 3)
+      self.assertEqual((30, 30), (self.speed, self.car.camera_speed))
+      self._disengage()
+      self.car.v_ego = v_ego
+      speeds = [self._run(SET, 1) for _ in range(TAP)] + [self._run(0, 1) for _ in range(60)]
+      changes = [speed for i, speed in enumerate(speeds) if i == 0 or speed != speeds[i - 1]]
+      self.assertEqual([30] + [v_ego] * (v_ego != 30), changes)
 
   def test_camera_keeps_its_set_speed_when_engaging(self):
-    # the camera has the last word, also if it doesn't take the current speed
-    self._press(SET)
-    self._taps(RES, 3)
-    self._disengage()
     for i in range(60):
       speed = self.set_speed.update(35, True, SET if i < TAP else 0, 25., False, False)
-      self.assertEqual(25 if i < 30 else 35, speed)
+    self.assertEqual(35, speed)
 
   def test_main_off(self):
     self._press(SET)
@@ -255,14 +251,15 @@ class TestSetSpeed(unittest.TestCase):
     self.assertEqual(30, self._press(RES))
 
   def test_hold(self):
-    self.assertEqual(19, self._press(SET, HOLD))
-    self.assertEqual(17, self._press(SET, HOLD + 75))
+    self.assertEqual(17, self._press(SET, HOLD + 2 * 75))
     self.assertEqual(18, self._press(RES, HOLD))
-    self.assertEqual(20, self._press(RES))  # a tap goes to the next multiple of 5
+    self.assertEqual(20, self._press(RES))
     self.assertEqual(5, self._press(SET, 2000))
-    # on through the camera's minimum, both ways
-    self.assertEqual(23, self._press(RES, HOLD + 17 * 75))
-    self.assertEqual(17, self._press(SET, HOLD + 5 * 75))
+    # one press doesn't go on past the minimum, the car would only see the end of it
+    self.assertEqual(20, self._press(RES, HOLD + 30 * 75))
+    self._check_in_sync()
+    self.assertEqual(23, self._press(RES, HOLD + 2 * 75))
+    self._check_in_sync()
 
   def test_hold_down_from_the_camera(self):
     for camera_delay in (0, 5, 10):
@@ -315,27 +312,6 @@ class TestSetSpeed(unittest.TestCase):
           self.assertEqual(30, self.set_speed.update(30, enabled, button, 15., False, True))
     self.assertEqual(20, self.set_speed.update(20, True, 0, 15., False, False))
 
-
-class TestHoldResume(TestSetSpeed):
-  """openpilot keeps RES from the car while its own set speed is below the car's minimum"""
-  CAMERA_AFTER_ONE_DOWN_AND_UP = 20
-
-  def _reset(self, camera_speed=20, enabled=True, v_ego=20.):
-    self.set_speed = SetSpeed(can_hold_resume=True)
-    self.car = Car(camera_speed, enabled, v_ego)
-    self._run(0, 20)
-
-  def _run(self, button, frames):
-    for _ in range(frames):
-      # the car reports its state late, and gets the button after openpilot has seen it
-      self.speed = self.set_speed.update(self.car.reported_speed, self.car.history[0], button, self.car.v_ego, self.car.gas, False)
-      self.car.update(0 if self.set_speed.hold_resume else button)
-    return self.speed
-
-  def _check_in_sync(self):
-    self.assertEqual(max(self.speed, 20), self.car.camera_speed)
-    self.assertEqual(self.speed < 20, self.set_speed.target is not None)
-
   def test_always_in_sync(self):
     rng = random.Random(0)
     for _ in range(20):
@@ -358,40 +334,6 @@ class TestHoldResume(TestSetSpeed):
       self.assertEqual(v_ego, self._press(SET))
       self._check_in_sync()
 
-  def test_back_to_the_camera(self):
-    self._taps(SET, 3)
-    for expected, car in ((10, 20), (15, 20), (20, 20), (25, 25), (30, 30)):
-      self.assertEqual(expected, self._press(RES))
-      self.assertEqual(car, self.car.camera_speed)
-
-  def test_hold(self):
-    self.assertEqual(17, self._press(SET, HOLD + 2 * 75))
-    self.assertEqual(18, self._press(RES, HOLD))
-    self.assertEqual(20, self._press(RES))
-    self.assertEqual(5, self._press(SET, 2000))
-    # one press doesn't go on past the minimum, the car would only see the end of it
-    self.assertEqual(20, self._press(RES, HOLD + 30 * 75))
-    self._check_in_sync()
-    self.assertEqual(23, self._press(RES, HOLD + 2 * 75))
-    self._check_in_sync()
-
-  def test_set_with_gas_below_the_camera(self):
-    # should not happen, but they get back in sync if the car's set speed is higher while openpilot's is below 20
-    for v_ego, gas in ((14., False), (17., True), (25., True), (30., True), (40., True)):
-      self._reset()
-      self._press(SET)
-      self.car.camera_speed = 30
-      self.assertEqual(15, self._run(0, 20))
-      self.car.gas, self.car.v_ego = gas, v_ego
-      self.assertLessEqual(self._press(SET), max(v_ego, 15))
-      self.assertLessEqual(self.speed, self.car.camera_speed)
-      self.car.gas = False
-      self._run(0, 120)
-      self._taps(SET, 4)
-      self._check_in_sync()
-      self._taps(RES, 5)
-      self._check_in_sync()
-
   def test_never_without_cruise(self):
     # the press that resumes always reaches the car
     self._press(SET)
@@ -401,24 +343,6 @@ class TestHoldResume(TestSetSpeed):
       self.assertFalse(self.set_speed.hold_resume)
     self.assertEqual(15, self._run(0, 20))
 
-  def test_no_jump_when_engaging_above_the_camera_minimum(self):
-    # the car's set speed is never above openpilot's, so SET goes straight to the current speed
-    for v_ego in (20., 22., 33., 50.):
-      self._reset()
-      self._press(SET)
-      self._taps(RES, 3)
-      self.assertEqual((30, 30), (self.speed, self.car.camera_speed))
-      self._disengage()
-      self.car.v_ego = v_ego
-      speeds = [self._run(SET, 1) for _ in range(TAP)] + [self._run(0, 1) for _ in range(60)]
-      changes = [speed for i, speed in enumerate(speeds) if i == 0 or speed != speeds[i - 1]]
-      self.assertEqual([30] + [v_ego] * (v_ego != 30), changes)
-
-  def test_camera_keeps_its_set_speed_when_engaging(self):
-    for i in range(60):
-      speed = self.set_speed.update(35, True, SET if i < TAP else 0, 25., False, False)
-    self.assertEqual(35, speed)
-
 
 class TestSetSpeedCar(unittest.TestCase):
   CAR = CAR.SUBARU_OUTBACK_PREGLOBAL_2018
@@ -426,7 +350,7 @@ class TestSetSpeedCar(unittest.TestCase):
   def setUp(self):
     self.packer = CANPacker(DBC[self.CAR][Bus.pt])
 
-  def _interface(self, alpha_long=True, eyesight_cruise_off=False):
+  def _interface(self, alpha_long=True, eyesight_cruise_off=True):
     fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.engine, fwVersion=LONG_TUNE[self.CAR][0].engine_fw[0])]
     CI = interfaces[self.CAR]
     CP = CI.get_params(self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release=False, docs=False)
@@ -477,18 +401,29 @@ class TestSetSpeedCar(unittest.TestCase):
       self.assertAlmostEqual(expected, ret.cruiseState.speed * CV.MS_TO_MPH, places=4)
 
   def test_hold_resume(self):
-    # with the camera's cruise off, RES reaches the car only when openpilot's set speed is at the car's minimum or higher
-    for eyesight_cruise_off, expected, set_speed in ((False, [SET, RES, RES], 25), (True, [SET, RES], 20)):
-      car = self._interface(eyesight_cruise_off=eyesight_cruise_off)
+    # RES reaches the car only when openpilot's set speed is at the car's minimum or higher
+    car = self._interface()
+    sent = []
+    for button in (SET, RES, RES):
+      for frame in range(30):
+        self._update(car, button if 5 <= frame < 15 else 0)
+        CC = structs.CarControl(enabled=True, longActive=True).as_reader()
+        sent += [dat[6] & 0x7 for addr, dat, bus in car.apply(CC, structs.CarControlSP(), 0)[1] if (addr, bus) == (0x161, 0)]
+    self.assertEqual([SET, RES], [b for i, b in enumerate(sent) if b and (i == 0 or b != sent[i - 1])])
+    self.assertEqual(20, car.CS.set_speed)  # the car's stays at 20 in this test
+
+  def test_only_with_eyesight_cruise_off(self):
+    # otherwise the set speed is always the camera's, and every press reaches the car
+    car = self._interface(eyesight_cruise_off=False)
+    self._update(car)
+    for button in (SET, SET, RES):
       sent = []
-      for button in (SET, RES, RES):
-        for frame in range(30):
-          self._update(car, button if 5 <= frame < 15 else 0)
-          CC = structs.CarControl(enabled=True, longActive=True).as_reader()
-          sent += [dat[6] & 0x7 for addr, dat, bus in car.apply(CC, structs.CarControlSP(), 0)[1] if (addr, bus) == (0x161, 0)]
-      presses = [b for i, b in enumerate(sent) if b and (i == 0 or b != sent[i - 1])]
-      self.assertEqual(expected, presses)
-      self.assertEqual(set_speed, car.CS.set_speed)  # the car's stays at 20 in this test
+      for frame in range(30):
+        ret = self._update(car, button if 5 <= frame < 15 else 0)
+        sent += car.apply(structs.CarControl(enabled=True, longActive=True).as_reader(), structs.CarControlSP(), 0)[1]
+        self.assertAlmostEqual(20 * CV.MPH_TO_MS, ret.cruiseState.speed, places=4)
+      self.assertTrue(button in [dat[6] & 0x7 for addr, dat, bus in sent if (addr, bus) == (0x161, 0)])
+      self.assertNotIn(0x166, [addr for addr, _, _ in sent])
 
   def test_units(self):
     for imperial, unit in ((0, CV.KPH_TO_MS), (1, CV.MPH_TO_MS)):

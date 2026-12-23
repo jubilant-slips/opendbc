@@ -36,19 +36,19 @@
 
 // The camera's longitudinal messages. The forward hook blocks the camera's own, except during its AEB.
 // Brake_Type and Throttle are copies of the car's messages, sent to the camera.
-// ES_DashStatus is a copy of the camera's, for the dash to show openpilot's set speed.
 #define SUBARU_PG_LONG_TX_MSGS \
   {MSG_SUBARU_PG_ES_LKAS,     SUBARU_PG_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_PG_ES_Distance, SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
   {MSG_SUBARU_PG_ES_Brake,    SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
   {MSG_SUBARU_PG_ES_Status,   SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
-  {MSG_SUBARU_PG_ES_DashStatus, SUBARU_PG_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_PG_Brake_Type,  SUBARU_PG_CAM_BUS,  7, .check_relay = true}, \
   {MSG_SUBARU_PG_Throttle,    SUBARU_PG_CAM_BUS,  8, .check_relay = true}, \
 
-// A copy of the car's CruiseControl that tells the camera cruise is off
+// A copy of the car's CruiseControl that tells the camera cruise is off, and a copy of the camera's ES_DashStatus
+// that shows the car's cruise on the dash
 #define SUBARU_PG_EYESIGHT_CRUISE_OFF_TX_MSGS \
-  {MSG_SUBARU_PG_CruiseControl, SUBARU_PG_CAM_BUS, 8, .check_relay = true}, \
+  {MSG_SUBARU_PG_CruiseControl, SUBARU_PG_CAM_BUS,  8, .check_relay = true}, \
+  {MSG_SUBARU_PG_ES_DashStatus, SUBARU_PG_MAIN_BUS, 8, .check_relay = true}, \
 
 // TODO: do checksum and counter checks after adding the signals to the outback dbc file
 #define SUBARU_PG_COMMON_RX_CHECKS \
@@ -57,6 +57,10 @@
   {.msg = {{MSG_SUBARU_PG_CruiseControl,   SUBARU_PG_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
   {.msg = {{MSG_SUBARU_PG_Wheel_Speeds,    SUBARU_PG_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
   {.msg = {{MSG_SUBARU_PG_Brake_Pedal,     SUBARU_PG_MAIN_BUS, 4, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
+
+#define SUBARU_PG_LONG_RX_CHECKS \
+  {.msg = {{MSG_SUBARU_PG_Brake_Type,    SUBARU_PG_MAIN_BUS, 7, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
+  {.msg = {{MSG_SUBARU_PG_ES_Brake,      SUBARU_PG_CAM_BUS,  8, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
 
 static bool subaru_pg_seen_throttle_pedal(uint8_t pedal) {
   bool seen = false;
@@ -92,14 +96,14 @@ static bool subaru_pg_cruise_off_copy(const CANPacket_t *msg) {
   return seen;
 }
 
-// The copy has to be one of the camera's last two messages, with nothing changed but the set speed.
-// A camera that believes cruise is off doesn't show it as active either, so then that bit can differ too.
+// The copy has to be one of the camera's last two messages, with nothing changed but the set speed (bits 24 to 31)
+// and whether cruise shows as active (bit 17)
 static bool subaru_pg_seen_dash_status(const CANPacket_t *msg) {
-  const uint32_t SUBARU_PG_SET_SPEED_MASK = safety_setup.subaru_eyesight_cruise_off ? 0xFF020000U : 0xFF000000U;
-  const uint32_t low = GET_BYTES_LE(msg, 0, 4) | SUBARU_PG_SET_SPEED_MASK;
+  const uint32_t SUBARU_PG_DASH_CRUISE_MASK = 0xFF020000U;
+  const uint32_t low = GET_BYTES_LE(msg, 0, 4) | SUBARU_PG_DASH_CRUISE_MASK;
   const uint32_t high = GET_BYTES_LE(msg, 4, 4);
-  const bool last = (low == (safety.subaru_dash_status[0] | SUBARU_PG_SET_SPEED_MASK)) && (high == safety.subaru_dash_status[1]);
-  const bool prev = (low == (safety.subaru_dash_status_prev[0] | SUBARU_PG_SET_SPEED_MASK)) && (high == safety.subaru_dash_status_prev[1]);
+  const bool last = (low == (safety.subaru_dash_status[0] | SUBARU_PG_DASH_CRUISE_MASK)) && (high == safety.subaru_dash_status[1]);
+  const bool prev = (low == (safety.subaru_dash_status_prev[0] | SUBARU_PG_DASH_CRUISE_MASK)) && (high == safety.subaru_dash_status_prev[1]);
   return last || prev;
 }
 
@@ -248,12 +252,12 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
       violation = longitudinal_transmission_rpm_checks((int)GET_BYTES_LE(msg, 2, 2), limits) || safety.subaru_stock_aeb;
     }
 
-    if (msg->addr == MSG_SUBARU_PG_ES_DashStatus) {
-      violation = !subaru_pg_seen_dash_status(msg);
-    }
-
     if (msg->addr == MSG_SUBARU_PG_CruiseControl) {
       violation = !subaru_pg_cruise_off_copy(msg);
+    }
+
+    if (msg->addr == MSG_SUBARU_PG_ES_DashStatus) {
+      violation = !subaru_pg_seen_dash_status(msg);
     }
 
     // the copies sent to the camera must carry the driver's real pedals
@@ -306,8 +310,12 @@ static safety_config subaru_preglobal_init(uint16_t param) {
 
   static const RxCheck subaru_preglobal_long_rx_checks[] = {
     SUBARU_PG_COMMON_RX_CHECKS
-    {.msg = {{MSG_SUBARU_PG_Brake_Type,    SUBARU_PG_MAIN_BUS, 7, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{MSG_SUBARU_PG_ES_Brake,      SUBARU_PG_CAM_BUS,  8, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    SUBARU_PG_LONG_RX_CHECKS
+  };
+
+  static const RxCheck subaru_preglobal_long_eyesight_cruise_off_rx_checks[] = {
+    SUBARU_PG_COMMON_RX_CHECKS
+    SUBARU_PG_LONG_RX_CHECKS
     {.msg = {{MSG_SUBARU_PG_ES_DashStatus, SUBARU_PG_CAM_BUS,  8, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
@@ -326,7 +334,7 @@ static safety_config subaru_preglobal_init(uint16_t param) {
   safety_config ret = safety_setup.subaru_stop_and_go ? BUILD_SAFETY_CFG(subaru_preglobal_rx_checks, subaru_pg_stop_and_go_tx_msgs) : \
                                            BUILD_SAFETY_CFG(subaru_preglobal_rx_checks, SUBARU_PG_TX_MSGS);
   if (safety_setup.subaru_longitudinal) {
-    ret = safety_setup.subaru_eyesight_cruise_off ? BUILD_SAFETY_CFG(subaru_preglobal_long_rx_checks, SUBARU_PG_LONG_EYESIGHT_CRUISE_OFF_TX_MSGS_LIST) : \
+    ret = safety_setup.subaru_eyesight_cruise_off ? BUILD_SAFETY_CFG(subaru_preglobal_long_eyesight_cruise_off_rx_checks, SUBARU_PG_LONG_EYESIGHT_CRUISE_OFF_TX_MSGS_LIST) : \
                                                     BUILD_SAFETY_CFG(subaru_preglobal_long_rx_checks, SUBARU_PG_LONG_TX_MSGS_LIST);
   }
   return ret;
