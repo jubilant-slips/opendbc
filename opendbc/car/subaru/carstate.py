@@ -32,12 +32,6 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
     if self.eyesight_cruise_off:
       self.relay_msgs["CruiseControl"] = []
 
-    # With a door open the camera should ask to cancel cruise. openpilot masks that, so it only gets to the car when the
-    # comma loses power, before the camera sees the real doors again. The car sends them every 1.2 s.
-    self.eyesight_door_open = self.eyesight_cruise_off and bool(CP_SP.flags & SubaruFlagsSP.EYESIGHT_DOOR_OPEN)
-    if self.eyesight_door_open:
-      self.relay_msgs["BodyInfo"] = []
-
     self.set_speed_ctrl = SetSpeed(can_hold_resume=self.eyesight_cruise_off)
     self.set_speed = 0  # in the units of the dash
 

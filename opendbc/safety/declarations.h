@@ -368,9 +368,6 @@ typedef struct {
   uint32_t subaru_dash_status_prev[2];
   uint32_t subaru_cruise_control[SUBARU_CRUISE_HISTORY_LEN][2];
   uint8_t subaru_cruise_control_idx;
-  uint32_t subaru_body_info[2];
-  uint32_t subaru_body_info_prev[2];
-  bool subaru_aeb_event;
   bool subaru_stock_aeb;
   int subaru_brake;
   uint32_t subaru_pcb_warning;
@@ -448,7 +445,6 @@ typedef struct {
 
   bool subaru_stop_and_go;
   bool subaru_eyesight_cruise_off;
-  bool subaru_eyesight_door_open;
   bool subaru_longitudinal;
 
   bool tesla_fsd_14;

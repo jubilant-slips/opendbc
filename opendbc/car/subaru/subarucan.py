@@ -396,11 +396,6 @@ def create_preglobal_cruise_control(packer, cruise_control_msg):
   return addr, preglobal_odd_parity(dat, 8), bus
 
 
-def create_preglobal_body_info(packer, body_info_msg, door_open):
-  # the car's own message, except for one door. No counter, checksum or parity in this one.
-  return packer.make_can_msg("BodyInfo", CanBus.camera, {**body_info_msg, "DOOR_OPEN_FR": door_open or body_info_msg["DOOR_OPEN_FR"]})
-
-
 def create_preglobal_es_dashstatus(packer, es_dashstatus_msg, set_speed, cruise_activated=None):
   values = {**es_dashstatus_msg, "Cruise_Set_Speed": set_speed}
   if cruise_activated is not None:

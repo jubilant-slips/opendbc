@@ -222,13 +222,11 @@ BO_ 880 Steering_Torque_2: 8 XXX
  SG_ COUNTER : 40|4@1+ (1,0) [0|15] "" XXX
 
 BO_ 884 BodyInfo: 8 XXX
- SG_ Signal1 : 0|24@1+ (1,0) [0|16777215] "" XXX
  SG_ DOOR_OPEN_FR : 24|1@1+ (1,0) [0|1] "" XXX
  SG_ DOOR_OPEN_FL : 25|1@1+ (1,0) [0|1] "" XXX
  SG_ DOOR_OPEN_RL : 26|1@1+ (1,0) [0|1] "" XXX
  SG_ DOOR_OPEN_RR : 27|1@1+ (1,0) [0|1] "" XXX
  SG_ DOOR_OPEN_Hatch : 28|1@1+ (1,0) [0|1] "" XXX
- SG_ Signal2 : 29|35@1+ (1,0) [0|34359738367] "" XXX
 
 BO_ 864 Engine_Temp: 8 XXX
  SG_ Oil_Temp : 16|8@1+ (1,-40) [0|255] "" XXX

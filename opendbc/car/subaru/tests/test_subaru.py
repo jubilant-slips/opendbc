@@ -275,12 +275,12 @@ class TestSubaruPreglobalEyeSightCruiseOff(unittest.TestCase):
   # from a 2019 Outback, engaged
   CRUISE_ON = "08015b5988a80340"
 
-  def _interface(self, toggle="1", alpha_long=True, door="0"):
+  def _interface(self, toggle="1", alpha_long=True):
     CI = interfaces[self.CAR]
     fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.engine, fwVersion=LONG_TUNE[self.CAR][0].engine_fw[0])]
     CP = CI.get_params(self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release=False, docs=False)
     CP_SP = CI.get_params_sp(CP, self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release_sp=False, docs=False)
-    setup_interfaces(CI, CP, CP_SP, [{"SubaruEyeSightCruiseOff": toggle}, {"SubaruEyeSightDoorOpen": door}])
+    setup_interfaces(CI, CP, CP_SP, [{"SubaruEyeSightCruiseOff": toggle}])
     self.packer = CANPacker(DBC[self.CAR][Bus.pt])
     self.now = 0
     car = CI(CP, CP_SP)
@@ -370,79 +370,3 @@ class TestSubaruPreglobalEyeSightCruiseOff(unittest.TestCase):
           out=SimpleNamespace(standstill=True), es_brake_msg=car.CS.es_brake_msg, eyesight_cruise_off=car.CS.eyesight_cruise_off))
         car.CC.long.throttle_sent, car.CC.long.brake_sent = 2500, 0
       self.assertEqual(0 if precharge else 5, car.CC.long.gas_tap)
-
-  # from a 2019 Outback, all doors closed, and the same with one open
-  DOORS_CLOSED = "4d00000000000000"
-  DOOR_OPEN = "4d00000100000000"
-
-  def _doors(self, car, cruise=1, brake=None, alert="none", accel=1., doors=None, updates=1):
-    # what the camera gets to see
-    sent = []
-    for n in range(updates):
-      msgs = [("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": cruise}), ("ES_Brake", 2, brake or {})]
-      if doors is not None and n == 0:
-        msgs.append(CanData(0x374, bytes.fromhex(doors), 0))
-      self._update(car, msgs)
-      CC = structs.CarControl(enabled=bool(cruise), longActive=bool(cruise), actuators=structs.CarControl.Actuators(accel=accel),
-                              hudControl=structs.CarControl.HUDControl(visualAlert=alert)).as_reader()
-      sent += [dat.hex() for addr, dat, bus in car.apply(CC, structs.CarControlSP(), self.now)[1] if (addr, bus) == (0x374, 2)]
-    return sent
-
-  def test_door_toggle(self):
-    # only together with cruise off
-    for toggle, door, alpha_long, expected in (("0", "0", True, False), ("1", "0", True, False), ("0", "1", True, False),
-                                               ("1", "1", False, False), ("1", "1", True, True)):
-      car = self._interface(toggle, alpha_long, door)
-      self.assertEqual(expected, car.CS.eyesight_door_open)
-      self.assertEqual(expected, bool(car.CP_SP.safetyParam & SubaruSafetyFlagsSP.EYESIGHT_DOOR_OPEN))
-      self._update(car, [CanData(0x374, bytes.fromhex(self.DOORS_CLOSED), 0)])
-      self.assertEqual(expected, 0x374 in [addr for addr, _, _ in self._apply(car)])
-
-  def test_door_copy(self):
-    # each message once and in order. A door is open while the car's cruise is on, and nothing else changes.
-    car = self._interface(door="1")
-    expected, sent = [], []
-    last, was = b"", False
-    n = 0
-    for frame in range(400):
-      cruise = frame // 100 % 2 == 1
-      msgs = []
-      for _ in range((1, 0, 2, 0)[frame % 4]):
-        n += 1
-        dat = bytearray(hashlib.sha256(bytes([n % 256, n // 256])).digest()[:8])
-        msgs.append(CanData(0x374, bytes(dat), 0))
-      if msgs:
-        last = msgs[-1].dat
-      ret = self._update(car, [("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": cruise}), *msgs])
-      for dat in [m.dat for m in msgs] or ([last] if cruise != was else []):
-        expected.append(bytes([*dat[:3], dat[3] | cruise, *dat[4:]]))
-      was = cruise
-      if msgs:
-        self.assertEqual(bool(msgs[-1].dat[3] & 0x0F), ret.doorOpen)  # openpilot uses the real ones
-      for _ in range(2):
-        sent += [dat for addr, dat, bus in self._apply(car, enabled=cruise) if addr == 0x374 and bus == 2]
-    self.assertEqual(expected, sent)
-
-  def test_door_changes_at_once(self):
-    # the car only sends it every 1.2 s
-    car = self._interface(door="1")
-    self.assertEqual([], self._doors(car, cruise=0, updates=5))  # nothing to copy yet
-    self.assertEqual([], self._doors(car, cruise=1, updates=5))
-    self.assertEqual([self.DOOR_OPEN], self._doors(car, doors=self.DOORS_CLOSED, updates=100))
-    self.assertEqual([self.DOORS_CLOSED], self._doors(car, cruise=0, updates=100))
-    self.assertEqual([self.DOOR_OPEN], self._doors(car, cruise=1, updates=100))
-
-  def test_real_doors_with_collision_risk(self):
-    for risk in ({"brake": {"PCB_Warning": 1}}, {"brake": {"PCB_Warning_2": 1}}, {"brake": {"PCB_Braking": 1}}, {"brake": {"Cruise_Brake_Active": 1}},
-                 {"alert": "fcw"}, {"accel": -2.1}):
-      with self.subTest(risk):
-        car = self._interface(door="1")
-        self.assertEqual([self.DOOR_OPEN], self._doors(car, doors=self.DOORS_CLOSED, updates=10))
-        self.assertEqual([self.DOORS_CLOSED], self._doors(car, **risk))
-        self.assertEqual([self.DOORS_CLOSED], self._doors(car, doors=self.DOORS_CLOSED, updates=200, **risk))
-        # and for 3 s after the last one
-        self.assertEqual([self.DOORS_CLOSED], self._doors(car, doors=self.DOORS_CLOSED, updates=299))
-        self.assertEqual([self.DOOR_OPEN], self._doors(car, updates=2))
-    # not with normal braking or another alert
-    car = self._interface(door="1")
-    self.assertEqual([self.DOOR_OPEN], self._doors(car, doors=self.DOORS_CLOSED, accel=-1.9, alert="steerRequired", updates=100))
