@@ -12,7 +12,7 @@ from opendbc.sunnypilot.car.subaru.values_ext import SubaruSafetyFlagsSP
 import opendbc.safety.tests.common as common
 from opendbc.safety.tests.libsafety import libsafety_py
 
-# the stock camera's ES_Brake during seven AEB events, and during its normal ACC braking
+# the stock camera's ES_Brake during eight AEB events, and during its normal ACC braking
 AEB_EVENTS = json.loads((Path(__file__).parent / "subaru_preglobal_aeb_events.json").read_text())
 
 
@@ -255,7 +255,7 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
       warning = {"PCB_Warning": dat[2] & 0x01, "PCB_Warning_2": (dat[3] >> 3) & 0x01}
       self.assertEqual(not stock_aeb, self._tx(self._send_brake_msg(brake, **warning)))
       pressure = int.from_bytes(dat[:2], "little")
-      yield pressure, bool(dat[2] & 0x08), pressure if stock_aeb else brake
+      yield pressure, any(warning.values()) or bool(dat[2] & 0x08), pressure if stock_aeb else brake
 
   def test_logged_aeb_events(self):
     for name, frames in AEB_EVENTS["events"].items():
@@ -267,10 +267,10 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
       self._rx(self._send_brake_msg(0, 2))
       self.assertFalse(self._stock_aeb())
 
-      # engaged and braking, the car gets the whole braking stage and is never left without a brake
-      for pressure, braking_stage, car_brake in self._replay(frames, True, 100):
+      # engaged and braking, the car gets the camera's stronger braking and is never left without a brake
+      for pressure, aeb_event, car_brake in self._replay(frames, True, 100):
         self.assertGreater(car_brake, 0, name)
-        if braking_stage and pressure >= 100:
+        if aeb_event and pressure >= 100:
           self.assertEqual(pressure, car_brake, name)
       self.assertFalse(self._stock_aeb())
 
