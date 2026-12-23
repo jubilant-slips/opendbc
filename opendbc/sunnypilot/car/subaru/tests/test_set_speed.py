@@ -130,6 +130,29 @@ class TestSetSpeed(unittest.TestCase):
     self.assertEqual(42, self._press(SET))
     self.assertIsNone(self.set_speed.target)
 
+  def test_no_jump_when_engaging_above_the_camera_minimum(self):
+    # the camera sends its previous set speed for a moment, which was seen jumping from 20 to 35 and then to 22
+    for v_ego in (20., 22., 33., 50.):
+      for frames in (4, TAP, 16):
+        self._reset()
+        self._press(SET)
+        self._taps(RES, 3)
+        self.assertEqual((30, 35), (self.speed, self.car.camera_speed))
+        self._disengage()
+        self.car.v_ego = v_ego
+        speeds = [self._run(SET, 1) for _ in range(frames)] + [self._run(0, 1) for _ in range(60)]
+        changes = [speed for i, speed in enumerate(speeds) if i == 0 or speed != speeds[i - 1]]
+        self.assertEqual([30, round(v_ego)], changes)
+
+  def test_camera_keeps_its_set_speed_when_engaging(self):
+    # the camera has the last word, also if it doesn't take the current speed
+    self._press(SET)
+    self._taps(RES, 3)
+    self._disengage()
+    for i in range(60):
+      speed = self.set_speed.update(35, True, SET if i < TAP else 0, 25., False)
+      self.assertEqual(25 if i < 30 else 35, speed)
+
   def test_main_off(self):
     self._press(SET)
     self._disengage()

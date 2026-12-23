@@ -19,6 +19,9 @@ TAP_STEP = 5
 HOLD_FRAMES = round(0.8 / DT_CTRL)
 HOLD_REPEAT_FRAMES = round(0.75 / DT_CTRL)
 
+# After engaging with SET the camera still sends its previous set speed for up to 160 ms
+CAMERA_SET_FRAMES = round(0.3 / DT_CTRL)
+
 
 class SetSpeed:
   """
@@ -39,6 +42,10 @@ class SetSpeed:
     self.tap_counts = False
     self.camera_min_frames = 0
 
+    self.engage_frames = 0  # left to wait for the camera's new set speed
+    self.engage_speed = 0
+    self.camera_speed_prev = 0
+
   def update(self, camera_speed: int, enabled: bool, cruise_button: int, v_ego: float, is_metric: bool) -> int:
     """All speeds in the units of the dash"""
     camera_min, target_min, target_max = METRIC_LIMITS if is_metric else IMPERIAL_LIMITS
@@ -52,6 +59,10 @@ class SetSpeed:
     if enabled and not self.enabled_prev and self.last_button == SET:
       # like the camera, start at the current speed. RES goes back to the last set speed.
       speed = max(round(v_ego), target_min)
+      # the camera's previous set speed can be much higher than the one that was in use, so don't go back to it
+      stale = self.target is not None and speed >= camera_min and abs(camera_speed - speed) > 1
+      self.engage_frames = CAMERA_SET_FRAMES if stale else 0
+      self.engage_speed = min(speed, target_max)
       self.target = speed if speed < camera_min else None
 
     if button != self.button:
@@ -72,8 +83,14 @@ class SetSpeed:
       if enabled and self.press_counts and below_camera and held >= 0 and held % HOLD_REPEAT_FRAMES == 0:
         self.step(button, 1, camera_min, target_min, target_max)
 
+    waiting = enabled and self.target is None and self.engage_frames > 0 and camera_speed == self.camera_speed_prev
+    self.engage_frames = self.engage_frames - 1 if waiting else 0
+    self.camera_speed_prev = camera_speed
     self.enabled_prev = enabled
-    return camera_speed if self.target is None else self.target
+
+    if self.target is not None:
+      return self.target
+    return self.engage_speed if waiting else camera_speed
 
   def step(self, button: int, step: int, camera_min: int, target_min: int, target_max: int):
     if self.target is None:
