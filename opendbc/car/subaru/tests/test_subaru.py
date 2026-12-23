@@ -1,3 +1,4 @@
+import hashlib
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
@@ -12,9 +13,10 @@ from opendbc.car.car_helpers import interfaces
 from opendbc.car.subaru import subarucan
 from opendbc.car.subaru.fingerprints import FW_VERSIONS
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.subaru.longitudinal import LONG_TUNE, THROTTLE_INACTIVE, THROTTLE_MAX_ABS, THROTTLE_MIN, interp
+from opendbc.car.subaru.longitudinal import LONG_TUNE, THROTTLE_INACTIVE, THROTTLE_MAX_ABS, THROTTLE_MIN, interp, preglobal_aeb_event
 from opendbc.car.subaru.values import CAR, DBC, SubaruSafetyFlags
-from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP
+from opendbc.sunnypilot.car.interfaces import setup_interfaces
+from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP, SubaruSafetyFlagsSP
 
 Ecu = structs.CarParams.Ecu
 
@@ -264,3 +266,106 @@ class TestSubaruPreglobalLong(unittest.TestCase):
     self.assertTrue(all(int.from_bytes(dat, "little").bit_count() % 2 for dat in sent[0xD3] + sent[0x140]))
     # at the camera's standstill hold, tap the gas so it lets go
     self.assertEqual({0, 5}, {dat[0] for dat in sent[0x140]})
+
+
+class TestSubaruPreglobalEyeSightCruiseOff(unittest.TestCase):
+  """The camera is told that cruise is off, while openpilot controls the speed"""
+  CAR = CAR.SUBARU_OUTBACK_PREGLOBAL_2018
+  # from a 2019 Outback, engaged
+  CRUISE_ON = "08015b5988a80340"
+
+  def _interface(self, toggle="1", alpha_long=True):
+    CI = interfaces[self.CAR]
+    fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.engine, fwVersion=LONG_TUNE[self.CAR][0].engine_fw[0])]
+    CP = CI.get_params(self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release=False, docs=False)
+    CP_SP = CI.get_params_sp(CP, self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release_sp=False, docs=False)
+    setup_interfaces(CI, CP, CP_SP, [{"SubaruEyeSightCruiseOff": toggle}])
+    self.packer = CANPacker(DBC[self.CAR][Bus.pt])
+    self.now = 0
+    car = CI(CP, CP_SP)
+    self._update(car, [])
+    return car
+
+  def _update(self, car, msgs):
+    self.now += 10_000_000
+    return car.update([(self.now, [m if isinstance(m, CanData) else CanData(*self.packer.make_can_msg(*m)) for m in msgs])])[0]
+
+  def _apply(self, car, enabled=True, **out):
+    for name, value in out.items():
+      setattr(car.CS.out, name, value)
+    CC = structs.CarControl(enabled=enabled, longActive=enabled, actuators=structs.CarControl.Actuators(accel=1.)).as_reader()
+    return car.apply(CC, structs.CarControlSP(), self.now)[1]
+
+  def test_toggle(self):
+    for toggle, alpha_long, expected in (("0", True, False), ("1", False, False), ("1", True, True)):
+      car = self._interface(toggle, alpha_long)
+      self.assertEqual(expected, car.CS.eyesight_cruise_off)
+      self.assertEqual(expected, bool(car.CP_SP.safetyParam & SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF))
+      self._update(car, [CanData(0x144, bytes.fromhex(self.CRUISE_ON), 0)])
+      self.assertEqual(expected, 0x144 in [addr for addr, _, _ in self._apply(car)])
+
+  def test_cruise_control_copy(self):
+    # each message once and in order, with only Cruise_Activated and the parity changed
+    car = self._interface()
+    expected, sent = [], []
+    n = 0
+    for frame in range(100):
+      msgs = []
+      for _ in range((1, 0, 2, 1)[frame % 4]):
+        n += 1
+        # bytes 2-5 change all the time, everything else is random
+        dat = bytearray(hashlib.sha256(bytes([n])).digest()[:8])
+        dat = subarucan.preglobal_odd_parity(dat, 8)
+        msgs.append(CanData(0x144, dat, 0))
+        off = bytearray(dat)
+        if off[6] & 0x02:
+          off[6] ^= 0x02
+          off[1] ^= 0x01
+        expected.append(bytes(off))
+      ret = self._update(car, msgs)
+      if msgs:
+        self.assertEqual(bool(msgs[-1].dat[6] & 0x02), ret.cruiseState.enabled)  # openpilot uses the real one
+      for _ in range(2):
+        sent += [dat for addr, dat, bus in self._apply(car) if addr == 0x144 and bus == 2]
+    self.assertEqual(expected, sent)
+
+  def test_dash(self):
+    # the dash shows cruise as it really is, with openpilot's set speed
+    car = self._interface()
+    camera = bytes.fromhex("0000211904000a00")
+    for cruise in (0, 1, 0):
+      self._update(car, [("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": cruise}), ("Dash_State2", 0, {"UNITS": 1}),
+                         ("Engine_Temp", 0, {"Saved_Speed": 45}), CanData(0x166, camera, 2)])
+      sent = [dat for addr, dat, _ in self._apply(car, enabled=bool(cruise)) if addr == 0x166]
+      self.assertEqual([bytes([0, 0, 0x21 | cruise << 1, 45, *camera[4:]])], sent)
+      camera = camera[:4] + bytes([camera[4] + 0x20]) + camera[5:]
+
+  def test_set_speed_from_car(self):
+    for toggle, expected in (("0", 30), ("1", 45)):
+      car = self._interface(toggle)
+      for _ in range(2):
+        ret = self._update(car, [("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": 1}), ("Dash_State2", 0, {"UNITS": 1}),
+                                 ("Engine_Temp", 0, {"Saved_Speed": 45}), ("ES_DashStatus", 2, {"Cruise_Set_Speed": 30})])
+      self.assertAlmostEqual(expected * CV.MPH_TO_MS, ret.cruiseState.speed, places=4)
+
+  def test_camera_cancel_request(self):
+    # its cancel request never reaches the car, also in the frames between cruise and openpilot engaging
+    for toggle, expected in (("0", 3), ("1", 1)):
+      car = self._interface(toggle)
+      self._update(car, [("ES_Distance", 2, {"Signal2": 3})])
+      parser = CANParser(DBC[self.CAR][Bus.pt], [("ES_Distance", 20)], 0)
+      parser.update([(self.now, [CanData(*msg) for msg in self._apply(car, enabled=False)])])
+      self.assertEqual(expected, parser.vl["ES_Distance"]["Signal2"])
+
+  def test_precharge_and_gas_tap(self):
+    # Cruise_Brake_Active is the camera's ACC braking or standstill hold, unless it believes cruise is off
+    for toggle, precharge in (("0", False), ("1", True)):
+      car = self._interface(toggle)
+      for _ in range(2):
+        self._update(car, [("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": 1}), ("ES_Brake", 2, {"Cruise_Brake_Active": 1})])
+      self.assertEqual(precharge, preglobal_aeb_event(car.CS))
+      for _ in range(20):
+        car.CC.long.update_gas_tap(structs.CarControl(longActive=True), SimpleNamespace(
+          out=SimpleNamespace(standstill=True), es_brake_msg=car.CS.es_brake_msg, eyesight_cruise_off=car.CS.eyesight_cruise_off))
+        car.CC.long.throttle_sent, car.CC.long.brake_sent = 2500, 0
+      self.assertEqual(0 if precharge else 5, car.CC.long.gas_tap)
