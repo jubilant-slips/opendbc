@@ -20,6 +20,7 @@ class Car:
     self.camera_speed = camera_speed
     self.enabled = enabled
     self.v_ego = v_ego
+    self.gas = False
     self.button = 0
     self.frames = 0
     self.engages = False
@@ -34,7 +35,10 @@ class Car:
   def update(self, button):
     if button != self.button:
       if button == 0 and not self.engages and self.frames < 80:
-        self.step(5)
+        if self.button == SET and self.gas and round(self.v_ego) > self.camera_speed:
+          self.camera_speed = round(self.v_ego)
+        else:
+          self.step(5)
       if button:
         self.engages = not self.enabled
         if self.engages and (button == SET or not self.camera_speed):
@@ -70,7 +74,7 @@ class TestSetSpeed(unittest.TestCase):
   def _run(self, button, frames):
     for _ in range(frames):
       self.car.update(button)
-      self.speed = self.set_speed.update(self.car.reported_speed, self.car.history[0], button, self.car.v_ego, self.metric)
+      self.speed = self.set_speed.update(self.car.reported_speed, self.car.history[0], button, self.car.v_ego, self.car.gas, self.metric)
     return self.speed
 
   def _press(self, button, frames=TAP):
@@ -97,6 +101,44 @@ class TestSetSpeed(unittest.TestCase):
           self._reset(camera_speed, enabled=False, v_ego=v_ego)
           self.assertEqual(expected, self._press(SET, frames), (v_ego, frames))
           self.assertEqual((expected // 5 + 1) * 5, self._press(RES))
+
+  def test_set_with_gas(self):
+    # like the camera, SET takes the current speed if the driver went faster with the gas
+    for v_ego in (22., 40.):
+      for camera_speed in (20, 21):
+        self._reset(camera_speed)
+        self.car.gas = True
+        self.car.v_ego = v_ego
+        speeds = [self._run(SET, 1) for _ in range(TAP)] + [self._run(0, 1) for _ in range(60)]
+        # without going lower or back in between
+        self.assertEqual([camera_speed, v_ego], sorted(set(speeds)))
+        self.assertEqual(speeds, sorted(speeds))
+        self.assertEqual(v_ego, self.car.camera_speed)
+        self.assertIsNone(self.set_speed.target)
+
+  def test_set_with_gas_below_the_camera(self):
+    # openpilot at 15, the camera at 30
+    for v_ego, expected, camera_speed in ((17., 17, 25), (25., 25, 25), (30., 30, 25), (40., 40, 40)):
+      self._reset()
+      self._press(SET)
+      self.car.camera_speed = 30
+      self.assertEqual(15, self._run(0, 20))
+      self.car.gas = True
+      self.car.v_ego = v_ego
+      self.assertEqual(expected, self._press(SET), v_ego)
+      self.assertEqual(camera_speed, self.car.camera_speed, v_ego)
+      self.assertEqual((expected // 5 + 1) * 5, self._press(RES), v_ego)
+
+  def test_set_without_going_faster(self):
+    self._press(SET)
+    # the gas at or below the set speed
+    self.car.gas = True
+    self.car.v_ego = 15.
+    self.assertEqual(10, self._press(SET))
+    # faster than the set speed, but without the gas
+    self.car.gas = False
+    self.car.v_ego = 18.
+    self.assertEqual(5, self._press(SET))
 
   def test_resume(self):
     for frames in (4, TAP, 16):
@@ -150,7 +192,7 @@ class TestSetSpeed(unittest.TestCase):
     self._taps(RES, 3)
     self._disengage()
     for i in range(60):
-      speed = self.set_speed.update(35, True, SET if i < TAP else 0, 25., False)
+      speed = self.set_speed.update(35, True, SET if i < TAP else 0, 25., False, False)
       self.assertEqual(25 if i < 30 else 35, speed)
 
   def test_main_off(self):
@@ -179,7 +221,7 @@ class TestSetSpeed(unittest.TestCase):
       for _ in range(HOLD + 5 * 75):
         self.car.update(SET)
         cameras = [*cameras[1:], self.car.camera_speed]
-        speeds.append(self.set_speed.update(cameras[0], True, SET, 20., False))
+        speeds.append(self.set_speed.update(cameras[0], True, SET, 20., False, False))
       self.assertEqual([22, 21, 20, 19, 18, 17, 16], sorted(set(speeds), reverse=True)[:7])
       self.assertEqual(speeds, sorted(speeds, reverse=True))
       self.assertGreaterEqual(min(speeds.count(s) for s in (21, 20, 19)), 75 - camera_delay)
@@ -234,9 +276,10 @@ class TestSetSpeedCar(unittest.TestCase):
     self._update(car)  # the parser adds messages on first read
     return car
 
-  def _update(self, car, button=0, camera_speed=20, imperial=1):
+  def _update(self, car, button=0, camera_speed=20, imperial=1, v_ego=0., pedal=0):
     msgs = [("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": 1}), ("Dash_State2", 0, {"UNITS": imperial}),
-            ("ES_Distance", 2, {"Cruise_Button": button})]
+            ("ES_Distance", 2, {"Cruise_Button": button}), ("Throttle", 0, {"Throttle_Pedal": pedal}),
+            ("Wheel_Speeds", 0, dict.fromkeys(("FL", "FR", "RL", "RR"), v_ego * CV.MPH_TO_KPH))]
     if self.frame % 2 == 0:
       msgs.append(("ES_DashStatus", 2, {"Cruise_Set_Speed": camera_speed, "COUNTER": self.frame // 2 % 8, "Signal8": 0x5A5}))
     self.frame += 1
@@ -263,6 +306,13 @@ class TestSetSpeedCar(unittest.TestCase):
       self.assertAlmostEqual(expected, speed, places=4)
       self.assertEqual({before or 20, expected}, set(dash))
       self.assertEqual(expected, dash[-1])
+
+  def test_set_with_gas(self):
+    for pedal, expected in ((0, 15), (50, 40)):
+      car = self._interface()
+      for frame in range(300):
+        ret = self._update(car, SET if 280 <= frame < 286 else 0, v_ego=40., pedal=pedal)
+      self.assertAlmostEqual(expected, ret.cruiseState.speed * CV.MS_TO_MPH, places=4)
 
   def test_units(self):
     for imperial, unit in ((0, CV.KPH_TO_MS), (1, CV.MPH_TO_MS)):
