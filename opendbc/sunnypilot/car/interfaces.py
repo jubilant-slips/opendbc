@@ -188,6 +188,9 @@ def _initialize_subaru_eyesight_cruise_off(CP: structs.CarParams, CP_SP: structs
     if int(params_dict.get("SubaruEyeSightCruiseOff", 0)) == 1:
       CP_SP.flags |= SubaruFlagsSP.EYESIGHT_CRUISE_OFF.value
       CP_SP.safetyParam |= SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF
+      # only together, otherwise the camera could speed up to a much higher set speed if the comma lost power
+      if int(params_dict.get("SubaruLowSetSpeed", 0)) == 1:
+        CP_SP.flags |= SubaruFlagsSP.LOW_SET_SPEED.value
 
 
 def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:

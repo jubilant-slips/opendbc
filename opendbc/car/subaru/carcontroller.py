@@ -122,6 +122,9 @@ class CarController(CarControllerBase, SnGCarController):
         # turn main on if off and past start-up state
         elif not CS.out.cruiseState.available and CS.ready:
           cruise_button = 1
+        elif CS.set_speed_ctrl.hold_resume:
+          # The camera follows the car's set speed, and would go up to it if the comma lost power
+          cruise_button = 0
         else:
           cruise_button = CS.cruise_button
 

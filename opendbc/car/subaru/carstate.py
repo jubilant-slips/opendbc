@@ -7,6 +7,7 @@ from opendbc.car.subaru.values import DBC, CanBus, SubaruFlags
 from opendbc.car import CanSignalRateCalculator
 
 from opendbc.sunnypilot.car.subaru.mads import MadsCarState
+from opendbc.sunnypilot.car.subaru.set_speed import SetSpeed
 from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarState
 from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP
 
@@ -25,12 +26,14 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
     self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": []}
 
     # Tell the camera that cruise is off, so that its own gas request doesn't build up and reach the car if the comma
-    # loses power. Its messages then have no set speed or cruise state, so the dash gets those from the car.
+    # loses power. Its messages then have no set speed or cruise state, so the dash gets those from openpilot and the car.
     self.eyesight_cruise_off = bool(CP.flags & SubaruFlags.PREGLOBAL and CP.openpilotLongitudinalControl and
                                     CP_SP.flags & SubaruFlagsSP.EYESIGHT_CRUISE_OFF)
     if self.eyesight_cruise_off:
       self.relay_msgs |= {"CruiseControl": [], "ES_DashStatus": []}
-    self.set_speed = 0  # the car's, in the units of the dash
+    self.low_set_speed = self.eyesight_cruise_off and bool(CP_SP.flags & SubaruFlagsSP.LOW_SET_SPEED)
+    self.set_speed_ctrl = SetSpeed()
+    self.set_speed = 0  # openpilot's, in the units of the dash
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -136,8 +139,13 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
         ret.stockAeb = bool(self.es_brake_msg["PCB_Braking"]) and self.es_brake_msg["Brake_Pressure"] != 0
 
         if self.eyesight_cruise_off:
-          self.set_speed = cp.vl["Engine_Temp"]["Saved_Speed"]
-          ret.cruiseState.speed = self.set_speed * (CV.MPH_TO_MS if cp.vl["Dash_State2"]["UNITS"] == 1 else CV.KPH_TO_MS)
+          is_metric = cp.vl["Dash_State2"]["UNITS"] == 0
+          speed_conv = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
+          self.set_speed = int(cp.vl["Engine_Temp"]["Saved_Speed"])  # the car's
+          if self.low_set_speed:
+            self.set_speed = self.set_speed_ctrl.update(self.set_speed, ret.cruiseState.enabled, int(self.cruise_button),
+                                                        ret.vEgo / speed_conv, ret.gasPressed, is_metric)
+          ret.cruiseState.speed = self.set_speed * speed_conv
 
         for name in self.relay_msgs:
           parser = cp_cam if name == "ES_DashStatus" else cp

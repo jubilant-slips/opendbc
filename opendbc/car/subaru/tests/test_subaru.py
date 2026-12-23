@@ -330,7 +330,7 @@ class TestSubaruPreglobalEyeSightCruiseOff(unittest.TestCase):
     self.assertEqual(expected, sent)
 
   def test_dash(self):
-    # the dash shows cruise as it really is, with the car's set speed
+    # the dash shows cruise as it really is, with openpilot's set speed
     car = self._interface()
     camera = bytes.fromhex("0000211904000a00")
     for cruise in (0, 1, 0):
