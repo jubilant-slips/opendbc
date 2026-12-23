@@ -31,7 +31,7 @@ class SetSpeed:
   """
   The set speed for openpilot longitudinal, which can go below the car's minimum. In km/h it is always the car's.
 
-  Only for when the camera is told that cruise is off (EYESIGHT_CRUISE_OFF). The car then counts the button presses that
+  An option (LOW_SET_SPEED), only for when the camera is told that cruise is off (EYESIGHT_CRUISE_OFF). The car then counts the button presses that
   openpilot sends it, and the camera follows the car. If the comma loses power, cruise goes on at the car's set speed.
 
   It is the car's until the driver goes below that minimum. From then on openpilot counts the presses itself, until it

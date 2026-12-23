@@ -8,8 +8,9 @@ from opendbc.car.car_helpers import interfaces
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.subaru.longitudinal import LONG_TUNE
 from opendbc.car.subaru.values import CAR, DBC
+from opendbc.sunnypilot.car.interfaces import setup_interfaces
 from opendbc.sunnypilot.car.subaru.set_speed import SetSpeed
-from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP
+from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP, SubaruSafetyFlagsSP
 
 SET, RES = 2, 4  # Cruise_Button
 TAP, HOLD = 6, 82  # frames, a short press and one just long enough for the first 1 mph step
@@ -350,13 +351,12 @@ class TestSetSpeedCar(unittest.TestCase):
   def setUp(self):
     self.packer = CANPacker(DBC[self.CAR][Bus.pt])
 
-  def _interface(self, alpha_long=True, eyesight_cruise_off=True):
+  def _interface(self, alpha_long=True, eyesight_cruise_off=True, low_set_speed=True):
     fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.engine, fwVersion=LONG_TUNE[self.CAR][0].engine_fw[0])]
     CI = interfaces[self.CAR]
     CP = CI.get_params(self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release=False, docs=False)
     CP_SP = CI.get_params_sp(CP, self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release_sp=False, docs=False)
-    if eyesight_cruise_off:
-      CP_SP.flags |= SubaruFlagsSP.EYESIGHT_CRUISE_OFF
+    setup_interfaces(CI, CP, CP_SP, [{"SubaruEyeSightCruiseOff": str(int(eyesight_cruise_off))}, {"SubaruLowSetSpeed": str(int(low_set_speed))}])
     car = CI(CP, CP_SP)
     self.frame = 0
     self._update(car)  # the parser adds messages on first read
@@ -412,18 +412,31 @@ class TestSetSpeedCar(unittest.TestCase):
     self.assertEqual([SET, RES], [b for i, b in enumerate(sent) if b and (i == 0 or b != sent[i - 1])])
     self.assertEqual(20, car.CS.set_speed)  # the car's stays at 20 in this test
 
-  def test_only_with_eyesight_cruise_off(self):
-    # otherwise the set speed is always the camera's, and every press reaches the car
-    car = self._interface(eyesight_cruise_off=False)
-    self._update(car)
-    for button in (SET, SET, RES):
-      sent = []
-      for frame in range(30):
-        ret = self._update(car, button if 5 <= frame < 15 else 0)
-        sent += car.apply(structs.CarControl(enabled=True, longActive=True).as_reader(), structs.CarControlSP(), 0)[1]
-        self.assertAlmostEqual(20 * CV.MPH_TO_MS, ret.cruiseState.speed, places=4)
-      self.assertTrue(button in [dat[6] & 0x7 for addr, dat, bus in sent if (addr, bus) == (0x161, 0)])
-      self.assertNotIn(0x166, [addr for addr, _, _ in sent])
+  def test_only_with_both_options(self):
+    # otherwise the set speed is always the car's or the camera's, and every press reaches the car
+    for eyesight_cruise_off, low_set_speed in ((False, False), (False, True), (True, False)):
+      car = self._interface(eyesight_cruise_off=eyesight_cruise_off, low_set_speed=low_set_speed)
+      self._update(car)
+      for button in (SET, SET, RES):
+        sent = []
+        for frame in range(30):
+          ret = self._update(car, button if 5 <= frame < 15 else 0)
+          sent += car.apply(structs.CarControl(enabled=True, longActive=True).as_reader(), structs.CarControlSP(), 0)[1]
+          self.assertAlmostEqual(20 * CV.MPH_TO_MS, ret.cruiseState.speed, places=4)
+        self.assertTrue(button in [dat[6] & 0x7 for addr, dat, bus in sent if (addr, bus) == (0x161, 0)])
+        self.assertEqual({20} if eyesight_cruise_off else set(), {dat[3] for addr, dat, _ in sent if addr == 0x166})
+
+  def test_flags(self):
+    for alpha_long in (False, True):
+      for eyesight_cruise_off in (False, True):
+        for low_set_speed in (False, True):
+          car = self._interface(alpha_long, eyesight_cruise_off, low_set_speed)
+          cruise_off = alpha_long and eyesight_cruise_off
+          self.assertEqual(cruise_off, bool(car.CP_SP.flags & SubaruFlagsSP.EYESIGHT_CRUISE_OFF))
+          self.assertEqual(cruise_off and low_set_speed, bool(car.CP_SP.flags & SubaruFlagsSP.LOW_SET_SPEED))
+          self.assertEqual(cruise_off and low_set_speed, car.CS.low_set_speed)
+          # safety only knows the first one
+          self.assertEqual(SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF if cruise_off else 0, car.CP_SP.safetyParam)
 
   def test_units(self):
     for imperial, unit in ((0, CV.KPH_TO_MS), (1, CV.MPH_TO_MS)):

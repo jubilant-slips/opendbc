@@ -31,6 +31,7 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
                                     CP_SP.flags & SubaruFlagsSP.EYESIGHT_CRUISE_OFF)
     if self.eyesight_cruise_off:
       self.relay_msgs |= {"CruiseControl": [], "ES_DashStatus": []}
+    self.low_set_speed = self.eyesight_cruise_off and bool(CP_SP.flags & SubaruFlagsSP.LOW_SET_SPEED)
     self.set_speed_ctrl = SetSpeed()
     self.set_speed = 0  # openpilot's, in the units of the dash
 
@@ -140,8 +141,10 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
         if self.eyesight_cruise_off:
           is_metric = cp.vl["Dash_State2"]["UNITS"] == 0
           speed_conv = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
-          self.set_speed = self.set_speed_ctrl.update(int(cp.vl["Engine_Temp"]["Saved_Speed"]), ret.cruiseState.enabled,
-                                                      int(self.cruise_button), ret.vEgo / speed_conv, ret.gasPressed, is_metric)
+          self.set_speed = int(cp.vl["Engine_Temp"]["Saved_Speed"])  # the car's
+          if self.low_set_speed:
+            self.set_speed = self.set_speed_ctrl.update(self.set_speed, ret.cruiseState.enabled, int(self.cruise_button),
+                                                        ret.vEgo / speed_conv, ret.gasPressed, is_metric)
           ret.cruiseState.speed = self.set_speed * speed_conv
 
         for name in self.relay_msgs:
