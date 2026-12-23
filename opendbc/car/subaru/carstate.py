@@ -133,7 +133,7 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
         is_metric = cp.vl["Dash_State2"]["UNITS"] == 0
         speed_conv = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
         self.set_speed = self.set_speed_ctrl.update(int(cp_cam.vl["ES_DashStatus"]["Cruise_Set_Speed"]), ret.cruiseState.enabled,
-                                                    int(self.cruise_button), ret.vEgo / speed_conv, ret.gasPressed, is_metric)
+                                                    int(self.cruise_button), ret.vEgo / speed_conv, is_metric)
         ret.cruiseState.speed = self.set_speed * speed_conv
 
         for name in self.relay_msgs:
