@@ -21,8 +21,8 @@
 #define MSG_SUBARU_PG_ES_Distance           0x161U
 #define MSG_SUBARU_PG_ES_Status             0x162U
 #define MSG_SUBARU_PG_ES_DashStatus         0x166U
-#define MSG_SUBARU_PG_Dashlights            0x282U
 #define MSG_SUBARU_PG_Steering_Torque       0x371U
+#define MSG_SUBARU_PG_BodyInfo              0x374U
 
 #define SUBARU_PG_MAIN_BUS 0U
 #define SUBARU_PG_CAM_BUS  2U
@@ -51,9 +51,9 @@
 #define SUBARU_PG_EYESIGHT_CRUISE_OFF_TX_MSGS \
   {MSG_SUBARU_PG_CruiseControl, SUBARU_PG_CAM_BUS, 8, .check_relay = true}, \
 
-// A copy of the car's Dashlights that tells the camera the driver's seat belt is unbuckled
-#define SUBARU_PG_EYESIGHT_SEATBELT_OFF_TX_MSGS \
-  {MSG_SUBARU_PG_Dashlights,  SUBARU_PG_CAM_BUS,  8, .check_relay = true}, \
+// A copy of the car's BodyInfo that tells the camera a door is open
+#define SUBARU_PG_EYESIGHT_DOOR_OPEN_TX_MSGS \
+  {MSG_SUBARU_PG_BodyInfo,    SUBARU_PG_CAM_BUS,  8, .check_relay = true}, \
 
 // TODO: do checksum and counter checks after adding the signals to the outback dbc file
 #define SUBARU_PG_COMMON_RX_CHECKS \
@@ -102,16 +102,16 @@ static bool subaru_pg_cruise_off_copy(const CANPacket_t *msg) {
   return seen;
 }
 
-// The copy has to be one of the car's last two messages. The only change can be to an unbuckled seat belt (bit 40),
-// never to a buckled one.
-static bool subaru_pg_seatbelt_copy(const CANPacket_t *msg) {
-  const uint32_t SUBARU_PG_SEATBELT_OFF_BIT = 0x100U;
+// The copy has to be one of the car's last two messages. The only change can be one opened door (bit 24), never a closed
+// one. While the camera has a collision event it has to be the real one.
+static bool subaru_pg_door_open_copy(const CANPacket_t *msg) {
+  const uint32_t SUBARU_PG_DOOR_OPEN_BIT = safety.subaru_aeb_event ? 0U : 0x1000000U;
   const uint32_t low = GET_BYTES_LE(msg, 0, 4);
   const uint32_t high = GET_BYTES_LE(msg, 4, 4);
-  const bool last = (low == safety.subaru_dashlights[0]) &&
-                    ((high == safety.subaru_dashlights[1]) || (high == (safety.subaru_dashlights[1] | SUBARU_PG_SEATBELT_OFF_BIT)));
-  const bool prev = (low == safety.subaru_dashlights_prev[0]) &&
-                    ((high == safety.subaru_dashlights_prev[1]) || (high == (safety.subaru_dashlights_prev[1] | SUBARU_PG_SEATBELT_OFF_BIT)));
+  const bool last = (high == safety.subaru_body_info[1]) &&
+                    ((low == safety.subaru_body_info[0]) || (low == (safety.subaru_body_info[0] | SUBARU_PG_DOOR_OPEN_BIT)));
+  const bool prev = (high == safety.subaru_body_info_prev[1]) &&
+                    ((low == safety.subaru_body_info_prev[0]) || (low == (safety.subaru_body_info_prev[0] | SUBARU_PG_DOOR_OPEN_BIT)));
   return last || prev;
 }
 
@@ -166,11 +166,11 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
     safety.subaru_cruise_control_idx = (safety.subaru_cruise_control_idx + 1U) % SUBARU_CRUISE_HISTORY_LEN;
   }
 
-  if (msg_matches(msg, MSG_SUBARU_PG_Dashlights, SUBARU_PG_MAIN_BUS)) {
-    safety.subaru_dashlights_prev[0] = safety.subaru_dashlights[0];
-    safety.subaru_dashlights_prev[1] = safety.subaru_dashlights[1];
-    safety.subaru_dashlights[0] = GET_BYTES_LE(msg, 0, 4);
-    safety.subaru_dashlights[1] = GET_BYTES_LE(msg, 4, 4);
+  if (msg_matches(msg, MSG_SUBARU_PG_BodyInfo, SUBARU_PG_MAIN_BUS)) {
+    safety.subaru_body_info_prev[0] = safety.subaru_body_info[0];
+    safety.subaru_body_info_prev[1] = safety.subaru_body_info[1];
+    safety.subaru_body_info[0] = GET_BYTES_LE(msg, 0, 4);
+    safety.subaru_body_info[1] = GET_BYTES_LE(msg, 4, 4);
   }
 
   // update vehicle moving with any non-zero wheel speed
@@ -202,6 +202,7 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
     safety.subaru_pcb_warning_prev = safety.subaru_pcb_warning;
     safety.subaru_pcb_warning = subaru_pg_pcb_warning(msg);
     bool aeb_event = GET_BIT(msg, 19U) || (safety.subaru_pcb_warning != 0U) || precharge;
+    safety.subaru_aeb_event = aeb_event;
     int stock_brake = (int)GET_BYTES_LE(msg, 0, 2);
     if (safety.subaru_stock_aeb) {
       safety.subaru_stock_aeb = (aeb_event && ((stock_brake > 0) || (safety.subaru_brake == 0))) || (stock_brake > safety.subaru_brake);
@@ -283,8 +284,8 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
       violation = !subaru_pg_cruise_off_copy(msg);
     }
 
-    if (msg->addr == MSG_SUBARU_PG_Dashlights) {
-      violation = !subaru_pg_seatbelt_copy(msg);
+    if (msg->addr == MSG_SUBARU_PG_BodyInfo) {
+      violation = !subaru_pg_door_open_copy(msg);
     }
 
     // the copies sent to the camera must carry the driver's real pedals
@@ -331,10 +332,10 @@ static safety_config subaru_preglobal_init(uint16_t param) {
     SUBARU_PG_EYESIGHT_CRUISE_OFF_TX_MSGS
   };
 
-  static const CanMsg SUBARU_PG_LONG_EYESIGHT_SEATBELT_OFF_TX_MSGS_LIST[] = {
+  static const CanMsg SUBARU_PG_LONG_EYESIGHT_DOOR_OPEN_TX_MSGS_LIST[] = {
     SUBARU_PG_LONG_TX_MSGS
     SUBARU_PG_EYESIGHT_CRUISE_OFF_TX_MSGS
-    SUBARU_PG_EYESIGHT_SEATBELT_OFF_TX_MSGS
+    SUBARU_PG_EYESIGHT_DOOR_OPEN_TX_MSGS
   };
 
   static const RxCheck subaru_preglobal_rx_checks[] = {
@@ -346,10 +347,11 @@ static safety_config subaru_preglobal_init(uint16_t param) {
     SUBARU_PG_LONG_RX_CHECKS
   };
 
-  static const RxCheck subaru_preglobal_seatbelt_off_rx_checks[] = {
+  // the car sends BodyInfo every 1.2 s
+  static const RxCheck subaru_preglobal_door_open_rx_checks[] = {
     SUBARU_PG_COMMON_RX_CHECKS
     SUBARU_PG_LONG_RX_CHECKS
-    {.msg = {{MSG_SUBARU_PG_Dashlights,    SUBARU_PG_MAIN_BUS, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MSG_SUBARU_PG_BodyInfo,      SUBARU_PG_MAIN_BUS, 8, 1U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},
   };
 
   subaru_common_init();
@@ -369,8 +371,8 @@ static safety_config subaru_preglobal_init(uint16_t param) {
   if (safety_setup.subaru_longitudinal) {
     ret = safety_setup.subaru_eyesight_cruise_off ? BUILD_SAFETY_CFG(subaru_preglobal_long_rx_checks, SUBARU_PG_LONG_EYESIGHT_CRUISE_OFF_TX_MSGS_LIST) : \
                                                     BUILD_SAFETY_CFG(subaru_preglobal_long_rx_checks, SUBARU_PG_LONG_TX_MSGS_LIST);
-    if (safety_setup.subaru_eyesight_cruise_off && safety_setup.subaru_eyesight_seatbelt_off) {
-      ret = BUILD_SAFETY_CFG(subaru_preglobal_seatbelt_off_rx_checks, SUBARU_PG_LONG_EYESIGHT_SEATBELT_OFF_TX_MSGS_LIST);
+    if (safety_setup.subaru_eyesight_cruise_off && safety_setup.subaru_eyesight_door_open) {
+      ret = BUILD_SAFETY_CFG(subaru_preglobal_door_open_rx_checks, SUBARU_PG_LONG_EYESIGHT_DOOR_OPEN_TX_MSGS_LIST);
     }
   }
   return ret;

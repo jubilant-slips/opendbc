@@ -1,6 +1,6 @@
 import numpy as np
 from opendbc.can import CANPacker
-from opendbc.car import Bus, make_tester_present_msg
+from opendbc.car import Bus, make_tester_present_msg, structs
 from opendbc.car.lateral import apply_driver_steer_torque_limits, common_fault_avoidance
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.subaru import subarucan
@@ -13,6 +13,12 @@ from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarController
 # involves the total steering angle change rather than rate, but these limits work well for now
 MAX_STEER_RATE = 25  # deg/s
 MAX_STEER_RATE_FRAMES = 7  # tx control frames needed before torque can be cut
+
+# openpilot braking this hard counts as a collision risk
+COLLISION_RISK_ACCEL = -2.0  # m/s^2
+COLLISION_RISK_FRAMES = 300  # 3 s
+
+VisualAlert = structs.CarControl.HUDControl.VisualAlert
 
 
 class CarController(CarControllerBase, SnGCarController):
@@ -34,6 +40,10 @@ class CarController(CarControllerBase, SnGCarController):
       self.long = LongController(long_tune)
     self.relay_counter_last: dict[str, float] = {}
     self.cruise_control_msgs_last: list[dict[str, float]] = []
+    self.body_info_msgs_last: list[dict[str, float]] = []
+    self.body_info_msg: dict[str, float] | None = None
+    self.door_open_last = False
+    self.collision_risk_frame: int | None = None
 
   def unrelayed(self, name, CS):
     # The camera faults if a counter skips or repeats, so relay each message once and in order
@@ -44,6 +54,28 @@ class CarController(CarControllerBase, SnGCarController):
     if msgs:
       self.relay_counter_last[name] = msgs[-1]["COUNTER"]
     return msgs
+
+  def update_body_info(self, CC, CS):
+    # Emergency braking may work differently with a door open, so the camera gets the real doors as soon as it or openpilot
+    # sees a collision risk, and for a while after
+    if preglobal_aeb_event(CS) or CC.hudControl.visualAlert == VisualAlert.fcw or CC.actuators.accel < COLLISION_RISK_ACCEL:
+      self.collision_risk_frame = self.frame
+    collision_risk = self.collision_risk_frame is not None and self.frame - self.collision_risk_frame < COLLISION_RISK_FRAMES
+    door_open = CS.out.cruiseState.enabled and not collision_risk
+
+    # no counter in this one, but it's a new list every update
+    msgs = CS.relay_msgs["BodyInfo"]
+    if msgs is self.body_info_msgs_last:
+      msgs = []
+    else:
+      self.body_info_msgs_last = msgs
+    if msgs:
+      self.body_info_msg = msgs[-1]
+    elif door_open != self.door_open_last and self.body_info_msg is not None:
+      # don't wait up to 1.2 s for the next one. The car also sends an extra one when a door changes
+      msgs = [self.body_info_msg]
+    self.door_open_last = door_open
+    return [subarucan.create_preglobal_body_info(self.packer, msg, door_open) for msg in msgs]
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -115,9 +147,8 @@ class CarController(CarControllerBase, SnGCarController):
           self.cruise_control_msgs_last = CS.relay_msgs["CruiseControl"]
           can_sends.extend(subarucan.create_preglobal_cruise_control(self.packer, msg) for msg in self.cruise_control_msgs_last)
 
-        if CS.eyesight_seatbelt_off:
-          for msg in self.unrelayed("Dashlights", CS):
-            can_sends.append(subarucan.create_preglobal_dashlights(self.packer, msg, CS.out.cruiseState.enabled))
+        if CS.eyesight_door_open:
+          can_sends.extend(self.update_body_info(CC, CS))
 
       if self.frame % 5 == 0:
         # 1 = main, 2 = set shallow, 3 = set deep, 4 = resume shallow, 5 = resume deep
