@@ -396,6 +396,11 @@ def create_preglobal_cruise_control(packer, cruise_control_msg):
   return addr, preglobal_odd_parity(dat, 8), bus
 
 
+def create_preglobal_dashlights(packer, dashlights_msg, seatbelt_off):
+  # the car's own message, except for the driver's seat belt. No checksum or parity in this one.
+  return packer.make_can_msg("Dashlights", CanBus.camera, {**dashlights_msg, "SEATBELT_FL": seatbelt_off or dashlights_msg["SEATBELT_FL"]})
+
+
 def create_preglobal_es_dashstatus(packer, es_dashstatus_msg, set_speed, cruise_activated=None):
   values = {**es_dashstatus_msg, "Cruise_Set_Speed": set_speed}
   if cruise_activated is not None:

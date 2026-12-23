@@ -274,12 +274,12 @@ class TestSubaruPreglobalEyeSightCruiseOff(unittest.TestCase):
   # from a 2019 Outback, engaged
   CRUISE_ON = "08015b5988a80340"
 
-  def _interface(self, toggle="1", alpha_long=True):
+  def _interface(self, toggle="1", alpha_long=True, seatbelt="0"):
     CI = interfaces[self.CAR]
     fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.engine, fwVersion=LONG_TUNE[self.CAR][0].engine_fw[0])]
     CP = CI.get_params(self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release=False, docs=False)
     CP_SP = CI.get_params_sp(CP, self.CAR, gen_empty_fingerprint(), fw, alpha_long=alpha_long, is_release_sp=False, docs=False)
-    setup_interfaces(CI, CP, CP_SP, [{"SubaruEyeSightCruiseOff": toggle}])
+    setup_interfaces(CI, CP, CP_SP, [{"SubaruEyeSightCruiseOff": toggle}, {"SubaruEyeSightSeatbeltOff": seatbelt}])
     self.packer = CANPacker(DBC[self.CAR][Bus.pt])
     self.now = 0
     car = CI(CP, CP_SP)
@@ -369,3 +369,36 @@ class TestSubaruPreglobalEyeSightCruiseOff(unittest.TestCase):
           out=SimpleNamespace(standstill=True), es_brake_msg=car.CS.es_brake_msg, eyesight_cruise_off=car.CS.eyesight_cruise_off))
         car.CC.long.throttle_sent, car.CC.long.brake_sent = 2500, 0
       self.assertEqual(0 if precharge else 5, car.CC.long.gas_tap)
+
+  def test_seatbelt_toggle(self):
+    # only together with cruise off
+    for toggle, seatbelt, alpha_long, expected in (("0", "0", True, False), ("1", "0", True, False), ("0", "1", True, False),
+                                                   ("1", "1", False, False), ("1", "1", True, True)):
+      car = self._interface(toggle, alpha_long, seatbelt)
+      self.assertEqual(expected, car.CS.eyesight_seatbelt_off)
+      self.assertEqual(expected, bool(car.CP_SP.safetyParam & SubaruSafetyFlagsSP.EYESIGHT_SEATBELT_OFF))
+      self._update(car, [CanData(0x282, bytes.fromhex("5d32966060002903"), 0)])
+      self.assertEqual(expected, 0x282 in [addr for addr, _, _ in self._apply(car)])
+
+  def test_seatbelt_copy(self):
+    # each message once and in order. The seat belt is unbuckled while the car's cruise is on, and nothing else changes.
+    car = self._interface(seatbelt="1")
+    expected, sent = [], []
+    n = 0
+    for frame in range(400):
+      cruise = frame // 100 % 2 == 1
+      msgs = []
+      for _ in range((1, 0, 2, 0)[frame % 4]):
+        n += 1
+        dat = bytearray(hashlib.sha256(bytes([n % 256, n // 256])).digest()[:8])
+        dat[1] = dat[1] & 0x0F | n % 16 << 4  # the counter
+        msgs.append(CanData(0x282, bytes(dat), 0))
+        if cruise:
+          dat[5] |= 0x01
+        expected.append(bytes(dat))
+      ret = self._update(car, [("CruiseControl", 0, {"Cruise_On": 1, "Cruise_Activated": cruise}), *msgs])
+      if msgs:
+        self.assertEqual(bool(msgs[-1].dat[5] & 0x01), ret.seatbeltUnlatched)  # openpilot uses the real one
+      for _ in range(2):
+        sent += [dat for addr, dat, bus in self._apply(car, enabled=cruise) if addr == 0x282 and bus == 2]
+    self.assertEqual(expected, sent)

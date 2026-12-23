@@ -377,5 +377,50 @@ class TestSubaruPreglobalEyeSightCruiseOffSafety(TestSubaruPreglobalLongitudinal
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x144))
 
 
+class TestSubaruPreglobalEyeSightSeatbeltOffSafety(TestSubaruPreglobalEyeSightCruiseOffSafety):
+  _safety_param_sp = SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF | SubaruSafetyFlagsSP.EYESIGHT_SEATBELT_OFF
+
+  TX_MSGS = TestSubaruPreglobalEyeSightCruiseOffSafety.TX_MSGS + [[0x282, 2]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162, 0x166), 2: (0xD3, 0x140, 0x144, 0x282)}
+  FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164, 0x166], 0: [0xD3, 0x140, 0x144, 0x282]}
+
+  # from a 2019 Outback, buckled
+  CAR_BUCKLED = int.from_bytes(bytes.fromhex("5d32966060002903"), "little")
+  UNBUCKLED = 1 << 40
+
+  def _dashlights_msg(self, bus, dat):
+    return libsafety_py.make_CANPacket(0x282, bus, dat.to_bytes(8, "little"))
+
+  def test_seatbelt_copy(self):
+    on, off = self.CAR_BUCKLED, self.CAR_BUCKLED | self.UNBUCKLED
+    for dat in (on, off):
+      self.assertFalse(self._tx(self._dashlights_msg(2, dat)))
+    for controls_allowed in (False, True):
+      self.safety.set_controls_allowed(controls_allowed)
+      for car in (on, off):
+        for _ in range(2):
+          self._rx(self._dashlights_msg(0, car))
+        self.assertTrue(self._tx(self._dashlights_msg(2, off)))
+        # never buckled when it isn't, and nothing else that the car didn't send
+        self.assertEqual(car == on, self._tx(self._dashlights_msg(2, on)))
+        for bit in set(range(64)) - {40}:
+          for dat in (on, off):
+            self.assertFalse(self._tx(self._dashlights_msg(2, dat ^ (1 << bit))), bit)
+        self.assertFalse(self._tx(self._dashlights_msg(0, car)))
+    # any of the last two
+    self._rx(self._dashlights_msg(0, on))
+    for n in range(3):
+      for dat in (on, off):
+        self.assertEqual(n < 2, self._tx(self._dashlights_msg(2, dat)), n)
+      self._rx(self._dashlights_msg(0, on ^ 1 << 12 + n))
+
+  def test_only_with_cruise_off(self):
+    self.safety.set_current_safety_param_sp(SubaruSafetyFlagsSP.EYESIGHT_SEATBELT_OFF)
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
+    self._rx(self._dashlights_msg(0, self.CAR_BUCKLED))
+    self.assertFalse(self._tx(self._dashlights_msg(2, self.CAR_BUCKLED)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x282))
+
+
 if __name__ == "__main__":
   unittest.main()

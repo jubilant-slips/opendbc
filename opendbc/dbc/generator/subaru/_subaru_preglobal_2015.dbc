@@ -211,10 +211,14 @@ BO_ 604 BSD_RCTA: 8 XXX
  SG_ L_RCTA : 47|1@1+ (1,0) [0|1] "" XXX
 
 BO_ 642 Dashlights: 8 XXX
+ SG_ Signal1 : 0|12@1+ (1,0) [0|4095] "" XXX
  SG_ COUNTER : 12|4@1+ (1,0) [0|15] "" XXX
+ SG_ Signal2 : 16|24@1+ (1,0) [0|16777215] "" XXX
  SG_ SEATBELT_FL : 40|1@1+ (1,0) [0|1] "" XXX
+ SG_ Signal3 : 41|3@1+ (1,0) [0|7] "" XXX
  SG_ LEFT_BLINKER : 44|1@1+ (1,0) [0|1] "" XXX
  SG_ RIGHT_BLINKER : 45|1@1+ (1,0) [0|1] "" XXX
+ SG_ Signal4 : 46|18@1+ (1,0) [0|262143] "" XXX
 
 BO_ 880 Steering_Torque_2: 8 XXX
  SG_ Steering_Voltage_Flat : 0|8@1+ (1,0) [0|255] "" XXX

@@ -115,6 +115,10 @@ class CarController(CarControllerBase, SnGCarController):
           self.cruise_control_msgs_last = CS.relay_msgs["CruiseControl"]
           can_sends.extend(subarucan.create_preglobal_cruise_control(self.packer, msg) for msg in self.cruise_control_msgs_last)
 
+        if CS.eyesight_seatbelt_off:
+          for msg in self.unrelayed("Dashlights", CS):
+            can_sends.append(subarucan.create_preglobal_dashlights(self.packer, msg, CS.out.cruiseState.enabled))
+
       if self.frame % 5 == 0:
         # 1 = main, 2 = set shallow, 3 = set deep, 4 = resume shallow, 5 = resume deep
         # disengage ACC when OP is disengaged

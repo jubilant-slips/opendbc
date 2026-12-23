@@ -189,6 +189,10 @@ def _initialize_subaru_eyesight_cruise_off(CP: structs.CarParams, CP_SP: structs
       CP_SP.flags |= SubaruFlagsSP.EYESIGHT_CRUISE_OFF.value
       CP_SP.safetyParam |= SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF
 
+      if int(params_dict.get("SubaruEyeSightSeatbeltOff", 0)) == 1:
+        CP_SP.flags |= SubaruFlagsSP.EYESIGHT_SEATBELT_OFF.value
+        CP_SP.safetyParam |= SubaruSafetyFlagsSP.EYESIGHT_SEATBELT_OFF
+
 
 def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:
   if CP.brand == 'toyota':
