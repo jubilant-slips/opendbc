@@ -33,6 +33,7 @@ class CarController(CarControllerBase, SnGCarController):
       assert long_tune is not None
       self.long = LongController(long_tune)
     self.relay_counter_last: dict[str, float] = {}
+    self.cruise_control_msgs_last: list[dict[str, float]] = []
 
   def unrelayed(self, name, CS):
     # The camera faults if a counter skips or repeats, so relay each message once and in order
@@ -105,6 +106,14 @@ class CarController(CarControllerBase, SnGCarController):
         for msg in self.unrelayed("Throttle", CS):
           can_sends.append(subarucan.create_preglobal_throttle(self.packer, msg, self.long.gas_tap))
 
+        if CS.eyesight_cruise_off:
+          for msg in self.unrelayed("ES_DashStatus", CS):
+            can_sends.append(subarucan.create_preglobal_es_dashstatus(self.packer, msg, CS.set_speed, CS.out.cruiseState.enabled))
+          # no counter in this one, but it's a new list every update
+          if CS.relay_msgs["CruiseControl"] is not self.cruise_control_msgs_last:
+            self.cruise_control_msgs_last = CS.relay_msgs["CruiseControl"]
+            can_sends.extend(subarucan.create_preglobal_cruise_control(self.packer, msg) for msg in self.cruise_control_msgs_last)
+
       if self.frame % 5 == 0:
         # 1 = main, 2 = set shallow, 3 = set deep, 4 = resume shallow, 5 = resume deep
         # disengage ACC when OP is disengaged
@@ -121,7 +130,9 @@ class CarController(CarControllerBase, SnGCarController):
           cruise_button = 0
         self.cruise_button_prev = cruise_button
 
-        can_sends.append(subarucan.create_preglobal_es_distance(self.packer, cruise_button, CS.es_distance_msg, self.long, CC.enabled))
+        # with cruise off the camera often asks to cancel, which could end cruise just as it starts
+        mask_cancel = CC.enabled or CS.eyesight_cruise_off
+        can_sends.append(subarucan.create_preglobal_es_distance(self.packer, cruise_button, CS.es_distance_msg, self.long, mask_cancel))
 
         if self.long is not None:
           can_sends.append(subarucan.create_preglobal_es_status(self.packer, CS.es_status_msg, CC.longActive, self.long))

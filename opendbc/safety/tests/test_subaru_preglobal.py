@@ -186,13 +186,16 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
     self.assertEqual({not c for c in camera}, openpilot)
     return camera.pop()
 
+  def test_stock_acc_braking(self):
+    # the camera's ACC braking never takes over
+    self.safety.set_controls_allowed(True)
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._send_brake_msg(600, 2, Cruise_Brake_Active=1))
+    self.assertFalse(self._stock_aeb())
+
   def test_stock_aeb(self):
     self.safety.set_controls_allowed(True)
     self._rx(self._pcm_status_msg(True))
-
-    # the camera's ACC braking never takes over
-    self._rx(self._send_brake_msg(600, 2, Cruise_Brake_Active=1))
-    self.assertFalse(self._stock_aeb())
 
     for bit in ("PCB_Braking", "PCB_Full", "PCB_Full_2", "PCB_Warning", "PCB_Warning_2"):
       self.assertTrue(self._tx(self._send_brake_msg(100)))
@@ -283,6 +286,107 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
   def test_logged_acc_braking(self):
     for _, _, car_brake in self._replay(AEB_EVENTS["acc_braking_frames"], True, 0):
       self.assertEqual(0, car_brake)
+
+
+class TestSubaruPreglobalEyeSightCruiseOffSafety(TestSubaruPreglobalLongitudinalSafety):
+  _safety_param_sp = SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF
+
+  TX_MSGS = TestSubaruPreglobalLongitudinalSafety.TX_MSGS + [[0x144, 2], [0x166, 0]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162, 0x166), 2: (0xD3, 0x140, 0x144)}
+  FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164, 0x166], 0: [0xD3, 0x140, 0x144]}
+
+  # from a 2019 Outback, with cruise on
+  CAR_CRUISE_ON = int.from_bytes(bytes.fromhex("08015b5988a80340"), "little")
+  PARITY, ACTIVATED = 1 << 8, 1 << 49
+  DASH_COPY_BITS = (17, *range(24, 32))  # that may differ from the camera's
+
+  def _dash_status_msg(self, bus, dat):
+    return libsafety_py.make_CANPacket(0x166, bus, dat.to_bytes(8, "little"))
+
+  def test_dash_status_copy(self):
+    # from a 2019 Outback, set speed 25
+    camera = int.from_bytes(bytes.fromhex("00002319a4000a00"), "little")
+    set_speed = 0xFF << 24
+    for controls_allowed in (False, True):
+      self.safety.set_controls_allowed(controls_allowed)
+      for _ in range(2):
+        self._rx(self._dash_status_msg(2, camera))
+      # any set speed, and nothing else that the camera didn't send
+      for speed in range(256):
+        self.assertTrue(self._tx(self._dash_status_msg(0, camera & ~set_speed | speed << 24)))
+      for bit in range(64):
+        self.assertEqual(bit in self.DASH_COPY_BITS, self._tx(self._dash_status_msg(0, camera ^ (1 << bit))), bit)
+      # the copy can be one camera message old
+      for new, seen in ((camera ^ 1, True), (camera ^ 2, False)):
+        self._rx(self._dash_status_msg(2, new))
+        self.assertEqual(seen, self._tx(self._dash_status_msg(0, camera)))
+      # and then has to match that one just as closely
+      for dat in (camera, camera ^ 1 << 40):
+        self._rx(self._dash_status_msg(2, dat))
+      for bit in range(64):
+        self.assertEqual(bit in (*self.DASH_COPY_BITS, 40), self._tx(self._dash_status_msg(0, camera ^ (1 << bit))), bit)
+
+  def _cruise_control_msg(self, bus, dat):
+    return libsafety_py.make_CANPacket(0x144, bus, dat.to_bytes(8, "little"))
+
+  def test_cruise_off_copy(self):
+    on, off = self.CAR_CRUISE_ON, self.CAR_CRUISE_ON & ~self.ACTIVATED
+    self.assertNotEqual(on, off)
+    self.assertFalse(self._tx(self._cruise_control_msg(2, off)))
+    for car in (on, off):
+      for controls_allowed in (False, True):
+        for _ in range(5):
+          self._rx(self._cruise_control_msg(0, car))
+        self.safety.set_controls_allowed(controls_allowed)
+        # the car's message with cruise off, and nothing else that the car didn't send
+        self.assertTrue(self._tx(self._cruise_control_msg(2, off)))
+        self.assertTrue(self._tx(self._cruise_control_msg(2, off ^ self.PARITY)))
+        for bit in range(64):
+          self.assertEqual(bit == 8, self._tx(self._cruise_control_msg(2, off ^ (1 << bit))), bit)
+        self.assertFalse(self._tx(self._cruise_control_msg(0, off)))
+    # any of the last five
+    for n in range(5):
+      self.assertTrue(self._tx(self._cruise_control_msg(2, off)), n)
+      self._rx(self._cruise_control_msg(0, on ^ 1 << 16))
+    self.assertFalse(self._tx(self._cruise_control_msg(2, off)))
+
+  # The camera believes cruise is off, so it doesn't do ACC braking and Cruise_Brake_Active is always a pre-charge
+
+  def test_stock_acc_braking(self):
+    for cruise_engaged in (False, True):
+      self._rx(self._pcm_status_msg(cruise_engaged))
+      self._rx(self._send_brake_msg(600, 2, Cruise_Brake_Active=1))
+      self.assertTrue(self._stock_aeb())
+
+  def test_logged_acc_braking(self):
+    for pressure, _, car_brake in self._replay(AEB_EVENTS["acc_braking_frames"], True, 0):
+      self.assertEqual(pressure, car_brake)
+
+  def test_stock_aeb_precharge(self):
+    for cruise_engaged in (False, True):
+      self._rx(self._send_brake_msg(0, 2))
+      self._rx(self._pcm_status_msg(cruise_engaged))
+      self._rx(self._send_brake_msg(5, 2, Cruise_Brake_Active=1))
+      self.assertTrue(self._stock_aeb())
+
+  def test_stock_aeb_precharge_while_braking(self):
+    # openpilot keeps the brake while it brakes harder
+    self.safety.set_controls_allowed(True)
+    self._rx(self._pcm_status_msg(True))
+    self.assertTrue(self._tx(self._send_brake_msg(100)))
+    for pressure, stock_aeb in ((20, False), (99, False), (100, True), (0, False)):
+      self._rx(self._send_brake_msg(pressure, 2, Cruise_Brake_Active=int(pressure > 0)))
+      self.assertEqual(stock_aeb, self._stock_aeb(), pressure)
+
+  def test_openpilot_longitudinal_only(self):
+    self.safety.set_current_safety_param_sp(self._safety_param_sp)
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, SubaruSafetyFlags.PREGLOBAL_REVERSED_DRIVER_TORQUE)
+    self._rx(self._cruise_control_msg(0, self.CAR_CRUISE_ON))
+    self.assertFalse(self._tx(self._cruise_control_msg(2, self.CAR_CRUISE_ON & ~self.ACTIVATED)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x144))
+    self._rx(self._dash_status_msg(2, 0))
+    self.assertFalse(self._tx(self._dash_status_msg(0, 0)))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x166))
 
 
 if __name__ == "__main__":

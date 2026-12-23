@@ -8,6 +8,7 @@ from opendbc.car import CanSignalRateCalculator
 
 from opendbc.sunnypilot.car.subaru.mads import MadsCarState
 from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarState
+from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP
 
 
 class CarState(CarStateBase, MadsCarState, SnGCarState):
@@ -22,6 +23,14 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
 
     # this update's messages from the car that openpilot relays to the camera
     self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": []}
+
+    # Tell the camera that cruise is off, so that its own gas request doesn't build up and reach the car if the comma
+    # loses power. Its messages then have no set speed or cruise state, so the dash gets those from the car.
+    self.eyesight_cruise_off = bool(CP.flags & SubaruFlags.PREGLOBAL and CP.openpilotLongitudinalControl and
+                                    CP_SP.flags & SubaruFlagsSP.EYESIGHT_CRUISE_OFF)
+    if self.eyesight_cruise_off:
+      self.relay_msgs |= {"CruiseControl": [], "ES_DashStatus": []}
+    self.set_speed = 0  # the car's, in the units of the dash
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -126,9 +135,14 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
         ret.stockFcw = bool(self.es_brake_msg["PCB_Warning"] or self.es_brake_msg["PCB_Warning_2"])
         ret.stockAeb = bool(self.es_brake_msg["PCB_Braking"]) and self.es_brake_msg["Brake_Pressure"] != 0
 
+        if self.eyesight_cruise_off:
+          self.set_speed = cp.vl["Engine_Temp"]["Saved_Speed"]
+          ret.cruiseState.speed = self.set_speed * (CV.MPH_TO_MS if cp.vl["Dash_State2"]["UNITS"] == 1 else CV.KPH_TO_MS)
+
         for name in self.relay_msgs:
-          _ = cp.vl[name]  # the parser adds the message on first read
-          frames = cp.vl_all[name]
+          parser = cp_cam if name == "ES_DashStatus" else cp
+          _ = parser.vl[name]  # the parser adds the message on first read
+          frames = parser.vl_all[name]
           self.relay_msgs[name] = [dict(zip(frames, values, strict=True)) for values in zip(*frames.values(), strict=True)]
     else:
       ret.steerFaultTemporary = cp.vl["Steering_Torque"]["Steer_Warning"] == 1
