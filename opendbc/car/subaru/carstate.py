@@ -26,13 +26,13 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
     self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": [], "ES_DashStatus": []}
 
     # Tell the camera that cruise is off, so that it has no gas request of its own if the comma loses power while driving.
-    # Its messages then have no set speed either, so take that from the car, which counts the button presses itself.
+    # Its messages then have no set speed of their own, so take that from the car, which counts the button presses itself.
     self.eyesight_cruise_off = bool(CP.flags & SubaruFlags.PREGLOBAL and CP.openpilotLongitudinalControl and
                                     CP_SP.flags & SubaruFlagsSP.EYESIGHT_CRUISE_OFF)
     if self.eyesight_cruise_off:
       self.relay_msgs["CruiseControl"] = []
 
-    self.set_speed_ctrl = SetSpeed()
+    self.set_speed_ctrl = SetSpeed(can_hold_resume=self.eyesight_cruise_off)
     self.set_speed = 0  # in the units of the dash
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
