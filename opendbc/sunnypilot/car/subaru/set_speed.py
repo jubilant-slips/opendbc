@@ -35,8 +35,15 @@ class SetSpeed:
   itself, also back above the minimum: the camera counts them too, but from its minimum, so its own set speed ends
   up higher. They are the same again after engaging with SET at the camera's minimum or faster, or after pressing
   SET with the gas pressed, or just released, while driving faster than the camera's set speed.
+
+  With can_hold_resume, camera_speed is the car's own set speed, which follows the presses that openpilot sends it.
+  While openpilot's is below the minimum, hold_resume asks to keep RES from the car, so that it stays at the minimum
+  and the two are the same again from there up. SET doesn't need that, the car can't go lower.
   """
-  def __init__(self):
+  def __init__(self, can_hold_resume: bool = False):
+    self.can_hold_resume = can_hold_resume
+    self.hold_resume = False  # until the end of the press
+
     self.target: int | None = None  # None while the camera's set speed applies
 
     self.enabled_prev = False
@@ -56,7 +63,7 @@ class SetSpeed:
   def update(self, camera_speed: int, enabled: bool, cruise_button: int, v_ego: float, gas_pressed: bool, is_metric: bool) -> int:
     """All speeds in the units of the dash"""
     if is_metric:
-      self.__init__()
+      self.__init__(self.can_hold_resume)
       return camera_speed
 
     button = BUTTONS.get(cruise_button, 0)
@@ -93,6 +100,7 @@ class SetSpeed:
 
       # not the press that engages, and not the tap that brings the camera down to its minimum
       self.press_counts = enabled
+      self.hold_resume = self.can_hold_resume and enabled and button == RESUME and self.target is not None and self.target < CAMERA_MIN
       self.tap_counts = self.target is not None or camera_speed == CAMERA_MIN
       self.gas_press = self.gas_release_frames <= GAS_RELEASE_FRAMES
       self.button = button
@@ -105,6 +113,9 @@ class SetSpeed:
       below_camera = self.target is not None or self.camera_min_frames > HOLD_REPEAT_FRAMES // 2
       if enabled and self.press_counts and below_camera and held >= 0 and held % HOLD_REPEAT_FRAMES == 0:
         self.step(button, 1)
+
+    if self.can_hold_resume and self.target == camera_speed:
+      self.target = None
 
     waiting = enabled and self.target is None and self.engage_frames > 0 and camera_speed == self.camera_speed_prev
     self.engage_frames = self.engage_frames - 1 if waiting else 0
