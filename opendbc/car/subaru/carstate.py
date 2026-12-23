@@ -9,6 +9,7 @@ from opendbc.car import CanSignalRateCalculator
 from opendbc.sunnypilot.car.subaru.mads import MadsCarState
 from opendbc.sunnypilot.car.subaru.set_speed import SetSpeed
 from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarState
+from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP
 
 
 class CarState(CarStateBase, MadsCarState, SnGCarState):
@@ -23,6 +24,13 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
 
     # this update's messages that openpilot relays, from the car to the camera and ES_DashStatus the other way
     self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": [], "ES_DashStatus": []}
+
+    # Tell the camera that cruise is off, so that it has no gas request of its own if the comma loses power while driving.
+    # Its messages then have no set speed either, so take that from the car, which counts the button presses itself.
+    self.eyesight_cruise_off = bool(CP.flags & SubaruFlags.PREGLOBAL and CP.openpilotLongitudinalControl and
+                                    CP_SP.flags & SubaruFlagsSP.EYESIGHT_CRUISE_OFF)
+    if self.eyesight_cruise_off:
+      self.relay_msgs["CruiseControl"] = []
 
     self.set_speed_ctrl = SetSpeed()
     self.set_speed = 0  # in the units of the dash
@@ -132,7 +140,8 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
 
         is_metric = cp.vl["Dash_State2"]["UNITS"] == 0
         speed_conv = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
-        self.set_speed = self.set_speed_ctrl.update(int(cp_cam.vl["ES_DashStatus"]["Cruise_Set_Speed"]), ret.cruiseState.enabled,
+        stock_set_speed = cp.vl["Engine_Temp"]["Saved_Speed"] if self.eyesight_cruise_off else cp_cam.vl["ES_DashStatus"]["Cruise_Set_Speed"]
+        self.set_speed = self.set_speed_ctrl.update(int(stock_set_speed), ret.cruiseState.enabled,
                                                     int(self.cruise_button), ret.vEgo / speed_conv, ret.gasPressed, is_metric)
         ret.cruiseState.speed = self.set_speed * speed_conv
 

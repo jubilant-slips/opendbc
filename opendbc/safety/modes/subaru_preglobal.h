@@ -46,6 +46,10 @@
   {MSG_SUBARU_PG_Brake_Type,  SUBARU_PG_CAM_BUS,  7, .check_relay = true}, \
   {MSG_SUBARU_PG_Throttle,    SUBARU_PG_CAM_BUS,  8, .check_relay = true}, \
 
+// A copy of the car's CruiseControl that tells the camera cruise is off
+#define SUBARU_PG_EYESIGHT_CRUISE_OFF_TX_MSGS \
+  {MSG_SUBARU_PG_CruiseControl, SUBARU_PG_CAM_BUS, 8, .check_relay = true}, \
+
 // TODO: do checksum and counter checks after adding the signals to the outback dbc file
 #define SUBARU_PG_COMMON_RX_CHECKS \
   {.msg = {{MSG_SUBARU_PG_Throttle,       SUBARU_PG_MAIN_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
@@ -75,9 +79,23 @@ static uint32_t subaru_pg_pcb_warning(const CANPacket_t *msg) {
   return GET_BYTES_LE(msg, 0, 4) & SUBARU_PG_PCB_WARNING_BITS;
 }
 
-// The copy has to be one of the camera's last two messages, with nothing changed but the set speed
+// The copy has to be one of the car's last messages, with nothing changed but cruise off (bit 49) and the parity (bit 8)
+static bool subaru_pg_cruise_off_copy(const CANPacket_t *msg) {
+  const uint32_t SUBARU_PG_PARITY_BIT = 0x100U;
+  const uint32_t SUBARU_PG_CRUISE_ACTIVATED_BIT = 0x20000U;
+  bool seen = false;
+  for (uint8_t i = 0U; i < SUBARU_CRUISE_HISTORY_LEN; i++) {
+    const bool low = (GET_BYTES_LE(msg, 0, 4) | SUBARU_PG_PARITY_BIT) == (safety.subaru_cruise_control[i][0] | SUBARU_PG_PARITY_BIT);
+    const bool high = GET_BYTES_LE(msg, 4, 4) == (safety.subaru_cruise_control[i][1] & ~SUBARU_PG_CRUISE_ACTIVATED_BIT);
+    seen |= low && high;
+  }
+  return seen;
+}
+
+// The copy has to be one of the camera's last two messages, with nothing changed but the set speed.
+// A camera that believes cruise is off doesn't show it as active either, so then that bit can differ too.
 static bool subaru_pg_seen_dash_status(const CANPacket_t *msg) {
-  const uint32_t SUBARU_PG_SET_SPEED_MASK = 0xFF000000U;
+  const uint32_t SUBARU_PG_SET_SPEED_MASK = safety_setup.subaru_eyesight_cruise_off ? 0xFF020000U : 0xFF000000U;
   const uint32_t low = GET_BYTES_LE(msg, 0, 4) | SUBARU_PG_SET_SPEED_MASK;
   const uint32_t high = GET_BYTES_LE(msg, 4, 4);
   const bool last = (low == (safety.subaru_dash_status[0] | SUBARU_PG_SET_SPEED_MASK)) && (high == safety.subaru_dash_status[1]);
@@ -119,6 +137,10 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
     bool cruise_engaged = GET_BIT(msg, 49U);
     pcm_cruise_check(cruise_engaged);
     safety.acc_main_on = GET_BIT(msg, 48U);
+
+    safety.subaru_cruise_control[safety.subaru_cruise_control_idx][0] = GET_BYTES_LE(msg, 0, 4);
+    safety.subaru_cruise_control[safety.subaru_cruise_control_idx][1] = GET_BYTES_LE(msg, 4, 4);
+    safety.subaru_cruise_control_idx = (safety.subaru_cruise_control_idx + 1U) % SUBARU_CRUISE_HISTORY_LEN;
   }
 
   // update vehicle moving with any non-zero wheel speed
@@ -147,7 +169,8 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
   // Bits 18 and 25 come with full braking, or alone and without pressure when the driver brakes before the warning.
   // They have to reach the car too: the camera faulted 0.55 s after they didn't.
   if (msg_matches(msg, MSG_SUBARU_PG_ES_Brake, SUBARU_PG_CAM_BUS)) {
-    bool precharge = GET_BIT(msg, 22U) && !safety.cruise_engaged_prev;
+    // what the camera believes, not whether cruise is really on
+    bool precharge = GET_BIT(msg, 22U) && (safety_setup.subaru_eyesight_cruise_off || !safety.cruise_engaged_prev);
     safety.subaru_pcb_warning_prev = safety.subaru_pcb_warning;
     safety.subaru_pcb_warning = subaru_pg_pcb_warning(msg);
     bool full_braking = GET_BIT(msg, 18U) || GET_BIT(msg, 25U);
@@ -229,6 +252,10 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
       violation = !subaru_pg_seen_dash_status(msg);
     }
 
+    if (msg->addr == MSG_SUBARU_PG_CruiseControl) {
+      violation = !subaru_pg_cruise_off_copy(msg);
+    }
+
     // the copies sent to the camera must carry the driver's real pedals
     if (msg->addr == MSG_SUBARU_PG_Brake_Type) {
       violation = !subaru_pg_seen_brake_pedal(GET_BIT(msg, 46U));
@@ -268,6 +295,11 @@ static safety_config subaru_preglobal_init(uint16_t param) {
     SUBARU_PG_LONG_TX_MSGS
   };
 
+  static const CanMsg SUBARU_PG_LONG_EYESIGHT_CRUISE_OFF_TX_MSGS_LIST[] = {
+    SUBARU_PG_LONG_TX_MSGS
+    SUBARU_PG_EYESIGHT_CRUISE_OFF_TX_MSGS
+  };
+
   static const RxCheck subaru_preglobal_rx_checks[] = {
     SUBARU_PG_COMMON_RX_CHECKS
   };
@@ -294,7 +326,8 @@ static safety_config subaru_preglobal_init(uint16_t param) {
   safety_config ret = safety_setup.subaru_stop_and_go ? BUILD_SAFETY_CFG(subaru_preglobal_rx_checks, subaru_pg_stop_and_go_tx_msgs) : \
                                            BUILD_SAFETY_CFG(subaru_preglobal_rx_checks, SUBARU_PG_TX_MSGS);
   if (safety_setup.subaru_longitudinal) {
-    ret = BUILD_SAFETY_CFG(subaru_preglobal_long_rx_checks, SUBARU_PG_LONG_TX_MSGS_LIST);
+    ret = safety_setup.subaru_eyesight_cruise_off ? BUILD_SAFETY_CFG(subaru_preglobal_long_rx_checks, SUBARU_PG_LONG_EYESIGHT_CRUISE_OFF_TX_MSGS_LIST) : \
+                                                    BUILD_SAFETY_CFG(subaru_preglobal_long_rx_checks, SUBARU_PG_LONG_TX_MSGS_LIST);
   }
   return ret;
 }

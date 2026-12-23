@@ -299,7 +299,7 @@ def create_preglobal_steering_control(packer, frame, apply_torque, steer_req):
   return packer.make_can_msg("ES_LKAS", CanBus.main, values)
 
 
-def create_preglobal_es_distance(packer, cruise_button, es_distance_msg, long=None, enabled=False):
+def create_preglobal_es_distance(packer, cruise_button, es_distance_msg, long=None, mask_cancel=False):
   values = {s: es_distance_msg[s] for s in [
     "Cruise_Throttle",
     "Signal1",
@@ -328,7 +328,7 @@ def create_preglobal_es_distance(packer, cruise_button, es_distance_msg, long=No
     values["Signal1"] = 1
     values["Cruise_Brake_Active"] = long.brake > 0
     values["Cruise_Fault"] = 0
-    if enabled:
+    if mask_cancel:
       # bit 1 cancels cruise when the camera's ACC drops out at low speed, bit 0 is only set below 20 mph
       values["Signal2"] = int(values["Signal2"]) & 1
 
@@ -390,8 +390,17 @@ def create_preglobal_throttle(packer, throttle_msg, gas_tap):
   return addr, preglobal_odd_parity(dat, 63), bus
 
 
-def create_preglobal_es_dashstatus(packer, es_dashstatus_msg, set_speed):
-  return packer.make_can_msg("ES_DashStatus", CanBus.main, {**es_dashstatus_msg, "Cruise_Set_Speed": set_speed})
+def create_preglobal_cruise_control(packer, cruise_control_msg):
+  # the car's own message, except that cruise is off
+  addr, dat, bus = packer.make_can_msg("CruiseControl", CanBus.camera, {**cruise_control_msg, "Cruise_Activated": 0})
+  return addr, preglobal_odd_parity(dat, 8), bus
+
+
+def create_preglobal_es_dashstatus(packer, es_dashstatus_msg, set_speed, cruise_activated=None):
+  values = {**es_dashstatus_msg, "Cruise_Set_Speed": set_speed}
+  if cruise_activated is not None:
+    values["Cruise_Activated_Dash"] = cruise_activated
+  return packer.make_can_msg("ES_DashStatus", CanBus.main, values)
 
 
 def subaru_checksum(address: int, sig, d: bytearray) -> int:
