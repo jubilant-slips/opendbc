@@ -15,12 +15,14 @@ TAP, HOLD = 6, 82  # frames, a short press and one just long enough for the firs
 
 class Car:
   """The camera, which gets the buttons first, and the car's cruise state that follows about 50 ms later"""
-  def __init__(self, camera_speed, enabled, v_ego, metric):
-    self.minimum = 30 if metric else 20
+  def __init__(self, camera_speed, enabled, v_ego):
+    self.minimum = 20
     self.camera_speed = camera_speed
     self.enabled = enabled
     self.v_ego = v_ego
     self.gas = False
+    self.gas_release_frames = 1000
+    self.gas_press = False
     self.button = 0
     self.frames = 0
     self.engages = False
@@ -33,13 +35,15 @@ class Car:
     return self.speeds[0]
 
   def update(self, button):
+    self.gas_release_frames = 0 if self.gas else self.gas_release_frames + 1
     if button != self.button:
       if button == 0 and not self.engages and self.frames < 80:
-        if self.button == SET and self.gas and round(self.v_ego) > self.camera_speed:
+        if self.button == SET and self.gas_press and round(self.v_ego) > self.camera_speed:
           self.camera_speed = round(self.v_ego)
         else:
           self.step(5)
       if button:
+        self.gas_press = self.gas_release_frames <= 100
         self.engages = not self.enabled
         if self.engages and (button == SET or not self.camera_speed):
           self.camera_speed = max(round(self.v_ego), self.minimum)
@@ -65,16 +69,15 @@ class TestSetSpeed(unittest.TestCase):
   def setUp(self):
     self._reset()
 
-  def _reset(self, camera_speed=20, enabled=True, v_ego=20., metric=False):
+  def _reset(self, camera_speed=20, enabled=True, v_ego=20.):
     self.set_speed = SetSpeed()
-    self.metric = metric
-    self.car = Car(camera_speed, enabled, v_ego, metric)
+    self.car = Car(camera_speed, enabled, v_ego)
     self._run(0, 20)
 
   def _run(self, button, frames):
     for _ in range(frames):
       self.car.update(button)
-      self.speed = self.set_speed.update(self.car.reported_speed, self.car.history[0], button, self.car.v_ego, self.car.gas, self.metric)
+      self.speed = self.set_speed.update(self.car.reported_speed, self.car.history[0], button, self.car.v_ego, self.car.gas, False)
     return self.speed
 
   def _press(self, button, frames=TAP):
@@ -135,10 +138,53 @@ class TestSetSpeed(unittest.TestCase):
     self.car.gas = True
     self.car.v_ego = 15.
     self.assertEqual(10, self._press(SET))
-    # faster than the set speed, but without the gas
+    # faster than the set speed, but the gas released over a second ago
     self.car.gas = False
+    self._run(0, 120)
     self.car.v_ego = 18.
     self.assertEqual(5, self._press(SET))
+
+  def test_set_just_after_the_gas(self):
+    # two taps on the road, 0.28 and 0.18 s after releasing the gas. The camera took the current speed.
+    self.car.gas = True
+    self._run(0, 20)
+    self.car.gas = False
+    self.car.v_ego = 32.4
+    self._run(0, 28)
+    self.assertEqual(32, self._press(SET))
+    self.assertIsNone(self.set_speed.target)
+
+    self._reset()
+    self.car.v_ego = 14.
+    self._press(SET)
+    self._press(RES)
+    self.assertEqual((20, 25), (self.speed, self.car.camera_speed))
+    self.car.gas = True
+    self._run(0, 20)
+    self.car.gas = False
+    self.car.v_ego = 30.9
+    self._run(0, 18)
+    self.assertEqual(31, self._press(SET))
+    self.assertEqual(31, self.car.camera_speed)
+
+  def test_gas_release_time(self):
+    # the logged taps closest to the limit
+    for frames, expected in ((93, 30), (129, 15)):
+      self._reset()
+      self.car.gas = True
+      self._run(0, 20)
+      self.car.gas = False
+      self.car.v_ego = 30.
+      self._run(0, frames)
+      self.assertEqual(expected, self._press(SET), frames)
+
+  def test_hold_set_with_gas(self):
+    # like the camera, it counts down from the set speed
+    for camera_speed, expected in ((30, 27), (20, 17)):
+      self._reset(camera_speed)
+      self.car.gas = True
+      self.car.v_ego = 40.
+      self.assertEqual(expected, self._press(SET, HOLD + 2 * 75))
 
   def test_resume(self):
     for frames in (4, TAP, 16):
@@ -255,9 +301,14 @@ class TestSetSpeed(unittest.TestCase):
       self.assertEqual(15, self._press(button))
 
   def test_metric(self):
-    self._reset(camera_speed=35, metric=True)
-    self.assertEqual([30, 25, 20, 15, 10, 10], self._taps(SET, 6))
-    self.assertEqual([15, 20, 25, 30, 35], self._taps(RES, 5))
+    # always the camera's, whatever was pressed before
+    self._press(SET)
+    self.assertEqual(15, self.speed)
+    for enabled in (False, True):
+      for button in (0, SET, 0, SET, 0, RES, 0):
+        for _ in range(HOLD):
+          self.assertEqual(30, self.set_speed.update(30, enabled, button, 15., False, True))
+    self.assertEqual(20, self.set_speed.update(20, True, 0, 15., False, False))
 
 
 class TestSetSpeedCar(unittest.TestCase):
