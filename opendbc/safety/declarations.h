@@ -80,6 +80,7 @@
 #define MAX_RT_INTERVAL 250000U
 // Subaru: driver pedal frames kept to check openpilot's copies against
 #define SUBARU_PEDAL_HISTORY_LEN 10U
+#define SUBARU_CRUISE_HISTORY_LEN 5U
 
 // Conversions
 #define KPH_TO_MS (1.0f / 3.6f)
@@ -363,6 +364,10 @@ typedef struct {
   uint8_t subaru_throttle_pedal_idx;
   bool subaru_brake_pedal[SUBARU_PEDAL_HISTORY_LEN];
   uint8_t subaru_brake_pedal_idx;
+  uint32_t subaru_dash_status[2];
+  uint32_t subaru_dash_status_prev[2];
+  uint32_t subaru_cruise_control[SUBARU_CRUISE_HISTORY_LEN][2];
+  uint8_t subaru_cruise_control_idx;
   bool subaru_stock_aeb;
   int subaru_brake;
   uint32_t subaru_pcb_warning;
@@ -439,6 +444,7 @@ typedef struct {
   bool hyundai_ccnc;
 
   bool subaru_stop_and_go;
+  bool subaru_eyesight_cruise_off;
   bool subaru_longitudinal;
 
   bool tesla_fsd_14;

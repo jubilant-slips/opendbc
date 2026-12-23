@@ -107,7 +107,7 @@ def interp(v: float, table: Table) -> float:
 def preglobal_aeb_event(CS) -> bool:
   # matches subaru_stock_aeb in safety/modes/subaru_preglobal.h
   cam = CS.es_brake_msg
-  precharge = cam["Cruise_Brake_Active"] and not CS.out.cruiseState.enabled
+  precharge = cam["Cruise_Brake_Active"] and (CS.eyesight_cruise_off or not CS.out.cruiseState.enabled)
   return bool(precharge or any(cam[s] for s in ("PCB_Braking", "PCB_Full", "PCB_Full_2", "PCB_Warning", "PCB_Warning_2")))
 
 
@@ -221,7 +221,8 @@ class LongController:
   def update_gas_tap(self, CC, CS):
     # The camera holds the car at a standstill until the driver presses the gas, and faults if it drives off
     # anyway. Tap the gas in its copy of Throttle once openpilot has released the brake and wants to go.
-    leaving_hold = CC.longActive and CS.out.standstill and CS.es_brake_msg["Cruise_Brake_Active"] and \
+    # It doesn't hold the car when it believes cruise is off.
+    leaving_hold = CC.longActive and CS.out.standstill and CS.es_brake_msg["Cruise_Brake_Active"] and not CS.eyesight_cruise_off and \
                    self.brake_sent == 0 and self.throttle_sent > THROTTLE_INACTIVE
     self.gas_tap_frames = min(self.gas_tap_frames + 1, GAS_TAP_MAX_FRAMES) if leaving_hold else 0
 
