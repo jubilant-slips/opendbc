@@ -71,9 +71,9 @@ class TestSubaruPreglobalStopAndGoSafety(TestSubaruPreglobalSafety):
 class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTorqueSafety, common.LongitudinalGasBrakeSafetyTest):
   SAFETY_PARAM = SubaruSafetyFlags.PREGLOBAL_REVERSED_DRIVER_TORQUE | SubaruSafetyFlags.LONG
 
-  TX_MSGS = TestSubaruPreglobalSafety.TX_MSGS + [[0x160, 0], [0x162, 0], [0xD3, 2], [0x140, 2]]
-  RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162), 2: (0xD3, 0x140)}
-  FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164], 0: [0xD3, 0x140]}
+  TX_MSGS = TestSubaruPreglobalSafety.TX_MSGS + [[0x160, 0], [0x162, 0], [0xD3, 2], [0x140, 2], [0x144, 2]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162), 2: (0xD3, 0x140, 0x144)}
+  FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164], 0: [0xD3, 0x140, 0x144]}
 
   MIN_GAS = 808
   INACTIVE_GAS = 1818
@@ -143,6 +143,31 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
         self._rx(self._throttle_msg(0, pedal))
       for pedal in range(256):
         self.assertEqual(pedal in pedals, self._tx(self._throttle_msg(2, pedal)), pedal)
+
+  def _cruise_control_msg(self, bus, dat):
+    return libsafety_py.make_CANPacket(0x144, bus, dat.to_bytes(8, "little"))
+
+  def test_cruise_control_copy(self):
+    resume, parity = 1 << 4, 1 << 8
+    car = 0x0003_1234_5678_0000
+    for _ in range(10):
+      self._rx(self._cruise_control_msg(0, car))
+    self.assertTrue(self._tx(self._cruise_control_msg(2, car)))
+    # nothing can be added or changed, including the buttons and whether cruise is on
+    for bit in range(64):
+      self.assertEqual(1 << bit == parity, self._tx(self._cruise_control_msg(2, car ^ (1 << bit))), bit)
+    # RES can be left out, and only that
+    for _ in range(10):
+      self._rx(self._cruise_control_msg(0, car | resume))
+    self.assertTrue(self._tx(self._cruise_control_msg(2, car | resume)))
+    self.assertTrue(self._tx(self._cruise_control_msg(2, car)))
+    for bit in range(64):
+      if 1 << bit not in (resume, parity):
+        self.assertFalse(self._tx(self._cruise_control_msg(2, car ^ (1 << bit))), bit)
+    # any of the car's last ten frames is fine, not an older one
+    for i in range(1, 11):
+      self._rx(self._cruise_control_msg(0, car + (i << 16)))
+      self.assertEqual(i < 10, self._tx(self._cruise_control_msg(2, car)), i)
 
   def test_hold_release_gas_tap(self):
     for _ in range(10):

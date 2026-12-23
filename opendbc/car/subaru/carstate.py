@@ -6,6 +6,7 @@ from opendbc.car.interfaces import CarStateBase
 from opendbc.car.subaru.values import DBC, CanBus, SubaruFlags
 from opendbc.car import CanSignalRateCalculator
 
+from opendbc.sunnypilot.car.subaru.low_set_speed import LowSetSpeed
 from opendbc.sunnypilot.car.subaru.mads import MadsCarState
 from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarState
 
@@ -21,7 +22,9 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
     self.angle_rate_calulator = CanSignalRateCalculator(50)
 
     # this update's messages from the car that openpilot relays to the camera
-    self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": []}
+    self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": [], "CruiseControl": []}
+
+    self.low_set_speed = LowSetSpeed()
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -125,6 +128,12 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
         self.es_status_msg = copy.copy(cp_cam.vl["ES_Status"])
         ret.stockFcw = bool(self.es_brake_msg["PCB_Warning"] or self.es_brake_msg["PCB_Warning_2"])
         ret.stockAeb = bool(self.es_brake_msg["PCB_Braking"]) and self.es_brake_msg["Brake_Pressure"] != 0
+
+        cruise = cp.vl["CruiseControl"]
+        is_metric = cp.vl["Dash_State2"]["UNITS"] == 0
+        set_speed = self.low_set_speed.update(int(cp_cam.vl["ES_DashStatus"]["Cruise_Set_Speed"]), ret.cruiseState.enabled, bool(cruise["SET_BUTTON"]),
+                                              bool(cruise["RES_BUTTON"]), ret.gasPressed, is_metric)
+        ret.cruiseState.speed = set_speed * (CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS)
 
         for name in self.relay_msgs:
           _ = cp.vl[name]  # the parser adds the message on first read

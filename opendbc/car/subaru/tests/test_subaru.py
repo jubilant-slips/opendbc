@@ -194,7 +194,8 @@ class TestSubaruPreglobalLong(unittest.TestCase):
 
   def test_messages_match_stock(self):
     # frames from a 2019 Outback, rebuilt from their parsed values
-    parser = CANParser(DBC[self.CAR][Bus.pt], [("ES_Brake", 20), ("ES_Distance", 20), ("ES_Status", 20), ("Brake_Type", 50), ("Throttle", 100)], 2)
+    parser = CANParser(DBC[self.CAR][Bus.pt], [("ES_Brake", 20), ("ES_Distance", 20), ("ES_Status", 20), ("Brake_Type", 50), ("Throttle", 100),
+                                                    ("CruiseControl", 50)], 2)
 
     def parse(name, addr, dat):
       parser.update([(0, [CanData(addr, bytes.fromhex(dat), 2)])])
@@ -221,6 +222,11 @@ class TestSubaruPreglobalLong(unittest.TestCase):
       self.assertEqual(dat, subarucan.create_preglobal_throttle(self.packer, v, 0)[1].hex())
       # the driver's own pedal always wins over the gas tap
       self.assertEqual(int(dat[:2], 16) or 5, subarucan.create_preglobal_throttle(self.packer, v, 5)[1][0])
+    # nothing pressed, SET and RES. Without RES it's the same frame, with the parity to match.
+    for dat, hidden in (("0001575c88a80140", "0001575c88a80140"), ("0800655c88a80340", "0800655c88a80340"), ("1001575c88a80340", "0000575c88a80340")):
+      v = parse("CruiseControl", 0x144, dat)
+      self.assertEqual(dat, subarucan.create_preglobal_cruise_control(self.packer, v, False)[1].hex())
+      self.assertEqual(hidden, subarucan.create_preglobal_cruise_control(self.packer, v, True)[1].hex())
 
   def test_relay_to_camera(self):
     # every message once and in order, whatever the timing, carrying the camera's own brake request

@@ -33,13 +33,14 @@
   {MSG_SUBARU_PG_Brake_Pedal, SUBARU_PG_CAM_BUS,  4, .check_relay = false}, \
 
 // The camera's longitudinal messages. The forward hook blocks the camera's own, except during its AEB.
-// Brake_Type and Throttle are copies of the car's messages, sent to the camera.
+// Brake_Type, Throttle and CruiseControl are copies of the car's messages, sent to the camera.
 #define SUBARU_PG_LONG_TX_MSGS \
   {MSG_SUBARU_PG_ES_LKAS,     SUBARU_PG_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_PG_ES_Distance, SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
   {MSG_SUBARU_PG_ES_Brake,    SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
   {MSG_SUBARU_PG_ES_Status,   SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
   {MSG_SUBARU_PG_Brake_Type,  SUBARU_PG_CAM_BUS,  7, .check_relay = true}, \
+  {MSG_SUBARU_PG_CruiseControl, SUBARU_PG_CAM_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_PG_Throttle,    SUBARU_PG_CAM_BUS,  8, .check_relay = true}, \
 
 // TODO: do checksum and counter checks after adding the signals to the outback dbc file
@@ -62,6 +63,20 @@ static bool subaru_pg_seen_brake_pedal(bool pressed) {
   bool seen = false;
   for (uint8_t i = 0U; i < SUBARU_PEDAL_HISTORY_LEN; i++) {
     seen |= safety.subaru_brake_pedal[i] == pressed;
+  }
+  return seen;
+}
+
+// The copy has to be one of the car's last frames. Only the resume button can be missing from it, never added.
+static bool subaru_pg_seen_cruise_control(const CANPacket_t *msg) {
+  const uint32_t RES_BUTTON = 1UL << 4;
+  const uint32_t PARITY = 1UL << 8;
+  const uint32_t low = GET_BYTES_LE(msg, 0, 4) & ~PARITY;
+  const uint32_t high = GET_BYTES_LE(msg, 4, 4);
+  bool seen = false;
+  for (uint8_t i = 0U; i < SUBARU_PEDAL_HISTORY_LEN; i++) {
+    const uint32_t car_low = safety.subaru_cruise_control[i][0] & ~PARITY;
+    seen |= ((low == car_low) || (low == (car_low & ~RES_BUTTON))) && (high == safety.subaru_cruise_control[i][1]);
   }
   return seen;
 }
@@ -105,6 +120,10 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
     bool cruise_engaged = GET_BIT(msg, 49U);
     pcm_cruise_check(cruise_engaged);
     safety.acc_main_on = GET_BIT(msg, 48U);
+
+    safety.subaru_cruise_control[safety.subaru_cruise_control_idx][0] = GET_BYTES_LE(msg, 0, 4);
+    safety.subaru_cruise_control[safety.subaru_cruise_control_idx][1] = GET_BYTES_LE(msg, 4, 4);
+    safety.subaru_cruise_control_idx = (safety.subaru_cruise_control_idx + 1U) % SUBARU_PEDAL_HISTORY_LEN;
   }
 
   // update vehicle moving with any non-zero wheel speed
@@ -204,6 +223,10 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
     // the copies sent to the camera must carry the driver's real pedals
     if (msg->addr == MSG_SUBARU_PG_Brake_Type) {
       violation = !subaru_pg_seen_brake_pedal(GET_BIT(msg, 46U));
+    }
+
+    if (msg->addr == MSG_SUBARU_PG_CruiseControl) {
+      violation = !subaru_pg_seen_cruise_control(msg);
     }
 
     if (msg->addr == MSG_SUBARU_PG_Throttle) {
