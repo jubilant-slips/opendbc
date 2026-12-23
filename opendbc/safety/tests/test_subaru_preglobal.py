@@ -71,9 +71,9 @@ class TestSubaruPreglobalStopAndGoSafety(TestSubaruPreglobalSafety):
 class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTorqueSafety, common.LongitudinalGasBrakeSafetyTest):
   SAFETY_PARAM = SubaruSafetyFlags.PREGLOBAL_REVERSED_DRIVER_TORQUE | SubaruSafetyFlags.LONG
 
-  TX_MSGS = TestSubaruPreglobalSafety.TX_MSGS + [[0x160, 0], [0x162, 0], [0xD3, 2], [0x140, 2], [0x144, 2]]
-  RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162), 2: (0xD3, 0x140, 0x144)}
-  FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164], 0: [0xD3, 0x140, 0x144]}
+  TX_MSGS = TestSubaruPreglobalSafety.TX_MSGS + [[0x160, 0], [0x162, 0], [0x166, 0], [0xD3, 2], [0x140, 2]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x164, 0x161, 0x160, 0x162, 0x166), 2: (0xD3, 0x140)}
+  FWD_BLACKLISTED_ADDRS = {2: [0x160, 0x161, 0x162, 0x164, 0x166], 0: [0xD3, 0x140]}
 
   MIN_GAS = 808
   INACTIVE_GAS = 1818
@@ -144,30 +144,26 @@ class TestSubaruPreglobalLongitudinalSafety(TestSubaruPreglobalReversedDriverTor
       for pedal in range(256):
         self.assertEqual(pedal in pedals, self._tx(self._throttle_msg(2, pedal)), pedal)
 
-  def _cruise_control_msg(self, bus, dat):
-    return libsafety_py.make_CANPacket(0x144, bus, dat.to_bytes(8, "little"))
+  def _dash_status_msg(self, bus, dat):
+    return libsafety_py.make_CANPacket(0x166, bus, dat.to_bytes(8, "little"))
 
-  def test_cruise_control_copy(self):
-    resume, parity = 1 << 4, 1 << 8
-    car = 0x0003_1234_5678_0000
-    for _ in range(10):
-      self._rx(self._cruise_control_msg(0, car))
-    self.assertTrue(self._tx(self._cruise_control_msg(2, car)))
-    # nothing can be added or changed, including the buttons and whether cruise is on
-    for bit in range(64):
-      self.assertEqual(1 << bit == parity, self._tx(self._cruise_control_msg(2, car ^ (1 << bit))), bit)
-    # RES can be left out, and only that
-    for _ in range(10):
-      self._rx(self._cruise_control_msg(0, car | resume))
-    self.assertTrue(self._tx(self._cruise_control_msg(2, car | resume)))
-    self.assertTrue(self._tx(self._cruise_control_msg(2, car)))
-    for bit in range(64):
-      if 1 << bit not in (resume, parity):
-        self.assertFalse(self._tx(self._cruise_control_msg(2, car ^ (1 << bit))), bit)
-    # any of the car's last ten frames is fine, not an older one
-    for i in range(1, 11):
-      self._rx(self._cruise_control_msg(0, car + (i << 16)))
-      self.assertEqual(i < 10, self._tx(self._cruise_control_msg(2, car)), i)
+  def test_dash_status_copy(self):
+    # from a 2019 Outback, set speed 25
+    camera = int.from_bytes(bytes.fromhex("00002319a4000a00"), "little")
+    set_speed = 0xFF << 24
+    for controls_allowed in (False, True):
+      self.safety.set_controls_allowed(controls_allowed)
+      for _ in range(2):
+        self._rx(self._dash_status_msg(2, camera))
+      # any set speed, and nothing else that the camera didn't send
+      for speed in range(256):
+        self.assertTrue(self._tx(self._dash_status_msg(0, camera & ~set_speed | speed << 24)))
+      for bit in range(64):
+        self.assertEqual(24 <= bit < 32, self._tx(self._dash_status_msg(0, camera ^ (1 << bit))), bit)
+      # the copy can be one camera message old
+      for new, seen in ((camera ^ 1, True), (camera ^ 2, False)):
+        self._rx(self._dash_status_msg(2, new))
+        self.assertEqual(seen, self._tx(self._dash_status_msg(0, camera)))
 
   def test_hold_release_gas_tap(self):
     for _ in range(10):

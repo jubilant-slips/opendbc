@@ -6,8 +6,8 @@ from opendbc.car.interfaces import CarStateBase
 from opendbc.car.subaru.values import DBC, CanBus, SubaruFlags
 from opendbc.car import CanSignalRateCalculator
 
-from opendbc.sunnypilot.car.subaru.low_set_speed import LowSetSpeed
 from opendbc.sunnypilot.car.subaru.mads import MadsCarState
+from opendbc.sunnypilot.car.subaru.set_speed import SetSpeed
 from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarState
 
 
@@ -21,10 +21,11 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
 
     self.angle_rate_calulator = CanSignalRateCalculator(50)
 
-    # this update's messages from the car that openpilot relays to the camera
-    self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": [], "CruiseControl": []}
+    # this update's messages that openpilot relays, from the car to the camera and ES_DashStatus the other way
+    self.relay_msgs: dict[str, list[dict[str, float]]] = {"Brake_Type": [], "Throttle": [], "ES_DashStatus": []}
 
-    self.low_set_speed = LowSetSpeed()
+    self.set_speed_ctrl = SetSpeed()
+    self.set_speed = 0  # in the units of the dash
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -129,15 +130,16 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
         ret.stockFcw = bool(self.es_brake_msg["PCB_Warning"] or self.es_brake_msg["PCB_Warning_2"])
         ret.stockAeb = bool(self.es_brake_msg["PCB_Braking"]) and self.es_brake_msg["Brake_Pressure"] != 0
 
-        cruise = cp.vl["CruiseControl"]
         is_metric = cp.vl["Dash_State2"]["UNITS"] == 0
-        set_speed = self.low_set_speed.update(int(cp_cam.vl["ES_DashStatus"]["Cruise_Set_Speed"]), ret.cruiseState.enabled, bool(cruise["SET_BUTTON"]),
-                                              bool(cruise["RES_BUTTON"]), ret.gasPressed, is_metric)
-        ret.cruiseState.speed = set_speed * (CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS)
+        speed_conv = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
+        self.set_speed = self.set_speed_ctrl.update(int(cp_cam.vl["ES_DashStatus"]["Cruise_Set_Speed"]), ret.cruiseState.enabled,
+                                                    int(self.cruise_button), ret.vEgo / speed_conv, is_metric)
+        ret.cruiseState.speed = self.set_speed * speed_conv
 
         for name in self.relay_msgs:
-          _ = cp.vl[name]  # the parser adds the message on first read
-          frames = cp.vl_all[name]
+          parser = cp_cam if name == "ES_DashStatus" else cp
+          _ = parser.vl[name]  # the parser adds the message on first read
+          frames = parser.vl_all[name]
           self.relay_msgs[name] = [dict(zip(frames, values, strict=True)) for values in zip(*frames.values(), strict=True)]
     else:
       ret.steerFaultTemporary = cp.vl["Steering_Torque"]["Steer_Warning"] == 1

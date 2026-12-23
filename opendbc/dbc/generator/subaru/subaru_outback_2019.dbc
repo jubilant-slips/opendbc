@@ -2,6 +2,7 @@ CM_ "IMPORT _subaru_preglobal_2015.dbc";
 
 BO_ 358 ES_DashStatus: 8 XXX
  SG_ Not_Ready_Startup : 0|3@1+ (1,0) [0|7] "" XXX
+ SG_ Signal2 : 3|9@1+ (1,0) [0|511] "" XXX
  SG_ Seatbelt_Disengage : 12|2@1+ (1,0) [0|3] "" XXX
  SG_ Disengage_Alert : 14|2@1+ (1,0) [0|3] "" XXX
  SG_ Cruise_On : 16|1@1+ (1,0) [0|1] "" XXX
@@ -12,11 +13,17 @@ BO_ 358 ES_DashStatus: 8 XXX
  SG_ Cruise_Distance : 21|3@1+ (1,0) [0|7] "" XXX
  SG_ Cruise_Set_Speed : 24|8@1+ (1,0) [0|255] "" XXX
  SG_ Cruise_Fault : 32|1@1+ (1,0) [0|1] "" XXX
+ SG_ Signal3 : 33|1@1+ (1,0) [0|1] "" XXX
  SG_ Cruise_On_2 : 34|1@1+ (1,0) [0|1] "" XXX
+ SG_ Signal4 : 35|2@1+ (1,0) [0|3] "" XXX
  SG_ COUNTER : 37|3@1+ (1,0) [0|7] "" XXX
+ SG_ Signal5 : 40|4@1+ (1,0) [0|15] "" XXX
  SG_ Steep_Hill_Disengage : 44|1@1+ (1,0) [0|3] "" XXX
+ SG_ Signal6 : 45|1@1+ (1,0) [0|1] "" XXX
  SG_ Car_Follow : 46|1@1+ (1,0) [0|1] "" XXX
+ SG_ Signal7 : 47|1@1+ (1,0) [0|1] "" XXX
  SG_ Far_Distance : 48|4@1+ (5,0) [0|75] "m" XXX
+ SG_ Signal8 : 52|12@1+ (1,0) [0|4095] "" XXX
 
 BO_ 881 Steering_Torque: 8 XXX
  SG_ Steering_Motor_Flat : 0|10@1+ (32,0) [0|1000] "" XXX

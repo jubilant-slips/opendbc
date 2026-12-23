@@ -390,13 +390,8 @@ def create_preglobal_throttle(packer, throttle_msg, gas_tap):
   return addr, preglobal_odd_parity(dat, 63), bus
 
 
-def create_preglobal_cruise_control(packer, cruise_control_msg, hide_resume):
-  values = dict(cruise_control_msg)
-  if hide_resume:
-    values["RES_BUTTON"] = 0
-
-  addr, dat, bus = packer.make_can_msg("CruiseControl", CanBus.camera, values)
-  return addr, preglobal_odd_parity(dat, 8), bus
+def create_preglobal_es_dashstatus(packer, es_dashstatus_msg, set_speed):
+  return packer.make_can_msg("ES_DashStatus", CanBus.main, {**es_dashstatus_msg, "Cruise_Set_Speed": set_speed})
 
 
 def subaru_checksum(address: int, sig, d: bytearray) -> int:

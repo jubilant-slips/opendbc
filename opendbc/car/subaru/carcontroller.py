@@ -104,10 +104,9 @@ class CarController(CarControllerBase, SnGCarController):
           can_sends.append(subarucan.create_preglobal_brake_type(self.packer, msg, CS.es_brake_msg))
         for msg in self.unrelayed("Throttle", CS):
           can_sends.append(subarucan.create_preglobal_throttle(self.packer, msg, self.long.gas_tap))
-        # no counter to tell these apart
-        for msg in CS.relay_msgs["CruiseControl"]:
-          can_sends.append(subarucan.create_preglobal_cruise_control(self.packer, msg, CS.low_set_speed.hide_resume))
-        CS.relay_msgs["CruiseControl"] = []
+        # the dash shows openpilot's set speed, which can differ from the camera's
+        for msg in self.unrelayed("ES_DashStatus", CS):
+          can_sends.append(subarucan.create_preglobal_es_dashstatus(self.packer, msg, CS.set_speed))
 
       if self.frame % 5 == 0:
         # 1 = main, 2 = set shallow, 3 = set deep, 4 = resume shallow, 5 = resume deep

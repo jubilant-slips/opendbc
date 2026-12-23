@@ -9,6 +9,7 @@
 // 0x161 is ES_CruiseThrottle
 // 0x162 is ES_Status
 // 0x164 is ES_LKAS
+// 0x166 is ES_DashStatus
 
 #define MSG_SUBARU_PG_CruiseControl         0x144U
 #define MSG_SUBARU_PG_Throttle              0x140U
@@ -19,6 +20,7 @@
 #define MSG_SUBARU_PG_ES_Brake              0x160U
 #define MSG_SUBARU_PG_ES_Distance           0x161U
 #define MSG_SUBARU_PG_ES_Status             0x162U
+#define MSG_SUBARU_PG_ES_DashStatus         0x166U
 #define MSG_SUBARU_PG_Steering_Torque       0x371U
 
 #define SUBARU_PG_MAIN_BUS 0U
@@ -33,14 +35,15 @@
   {MSG_SUBARU_PG_Brake_Pedal, SUBARU_PG_CAM_BUS,  4, .check_relay = false}, \
 
 // The camera's longitudinal messages. The forward hook blocks the camera's own, except during its AEB.
-// Brake_Type, Throttle and CruiseControl are copies of the car's messages, sent to the camera.
+// Brake_Type and Throttle are copies of the car's messages, sent to the camera.
+// ES_DashStatus is a copy of the camera's, for the dash to show openpilot's set speed.
 #define SUBARU_PG_LONG_TX_MSGS \
   {MSG_SUBARU_PG_ES_LKAS,     SUBARU_PG_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_PG_ES_Distance, SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
   {MSG_SUBARU_PG_ES_Brake,    SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
   {MSG_SUBARU_PG_ES_Status,   SUBARU_PG_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
+  {MSG_SUBARU_PG_ES_DashStatus, SUBARU_PG_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_PG_Brake_Type,  SUBARU_PG_CAM_BUS,  7, .check_relay = true}, \
-  {MSG_SUBARU_PG_CruiseControl, SUBARU_PG_CAM_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_PG_Throttle,    SUBARU_PG_CAM_BUS,  8, .check_relay = true}, \
 
 // TODO: do checksum and counter checks after adding the signals to the outback dbc file
@@ -67,23 +70,19 @@ static bool subaru_pg_seen_brake_pedal(bool pressed) {
   return seen;
 }
 
-// The copy has to be one of the car's last frames. Only the resume button can be missing from it, never added.
-static bool subaru_pg_seen_cruise_control(const CANPacket_t *msg) {
-  const uint32_t RES_BUTTON = 1UL << 4;
-  const uint32_t PARITY = 1UL << 8;
-  const uint32_t low = GET_BYTES_LE(msg, 0, 4) & ~PARITY;
-  const uint32_t high = GET_BYTES_LE(msg, 4, 4);
-  bool seen = false;
-  for (uint8_t i = 0U; i < SUBARU_PEDAL_HISTORY_LEN; i++) {
-    const uint32_t car_low = safety.subaru_cruise_control[i][0] & ~PARITY;
-    seen |= ((low == car_low) || (low == (car_low & ~RES_BUTTON))) && (high == safety.subaru_cruise_control[i][1]);
-  }
-  return seen;
-}
-
 static uint32_t subaru_pg_pcb_warning(const CANPacket_t *msg) {
   const uint32_t SUBARU_PG_PCB_WARNING_BITS = 0x08010000U;  // bits 16 and 27 of ES_Brake
   return GET_BYTES_LE(msg, 0, 4) & SUBARU_PG_PCB_WARNING_BITS;
+}
+
+// The copy has to be one of the camera's last two messages, with nothing changed but the set speed
+static bool subaru_pg_seen_dash_status(const CANPacket_t *msg) {
+  const uint32_t SUBARU_PG_SET_SPEED_MASK = 0xFF000000U;
+  const uint32_t low = GET_BYTES_LE(msg, 0, 4) | SUBARU_PG_SET_SPEED_MASK;
+  const uint32_t high = GET_BYTES_LE(msg, 4, 4);
+  const bool last = (low == (safety.subaru_dash_status[0] | SUBARU_PG_SET_SPEED_MASK)) && (high == safety.subaru_dash_status[1]);
+  const bool prev = (low == (safety.subaru_dash_status_prev[0] | SUBARU_PG_SET_SPEED_MASK)) && (high == safety.subaru_dash_status_prev[1]);
+  return last || prev;
 }
 
 static LongitudinalLimits subaru_pg_long_limits(void) {
@@ -120,10 +119,6 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
     bool cruise_engaged = GET_BIT(msg, 49U);
     pcm_cruise_check(cruise_engaged);
     safety.acc_main_on = GET_BIT(msg, 48U);
-
-    safety.subaru_cruise_control[safety.subaru_cruise_control_idx][0] = GET_BYTES_LE(msg, 0, 4);
-    safety.subaru_cruise_control[safety.subaru_cruise_control_idx][1] = GET_BYTES_LE(msg, 4, 4);
-    safety.subaru_cruise_control_idx = (safety.subaru_cruise_control_idx + 1U) % SUBARU_PEDAL_HISTORY_LEN;
   }
 
   // update vehicle moving with any non-zero wheel speed
@@ -160,6 +155,13 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
     } else {
       safety.subaru_stock_aeb = aeb_event && (stock_brake >= safety.subaru_brake);
     }
+  }
+
+  if (msg_matches(msg, MSG_SUBARU_PG_ES_DashStatus, SUBARU_PG_CAM_BUS)) {
+    safety.subaru_dash_status_prev[0] = safety.subaru_dash_status[0];
+    safety.subaru_dash_status_prev[1] = safety.subaru_dash_status[1];
+    safety.subaru_dash_status[0] = GET_BYTES_LE(msg, 0, 4);
+    safety.subaru_dash_status[1] = GET_BYTES_LE(msg, 4, 4);
   }
 
   if (msg_matches(msg, MSG_SUBARU_PG_Throttle, SUBARU_PG_MAIN_BUS)) {
@@ -220,13 +222,13 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
       violation = longitudinal_transmission_rpm_checks((int)GET_BYTES_LE(msg, 2, 2), limits) || safety.subaru_stock_aeb;
     }
 
+    if (msg->addr == MSG_SUBARU_PG_ES_DashStatus) {
+      violation = !subaru_pg_seen_dash_status(msg);
+    }
+
     // the copies sent to the camera must carry the driver's real pedals
     if (msg->addr == MSG_SUBARU_PG_Brake_Type) {
       violation = !subaru_pg_seen_brake_pedal(GET_BIT(msg, 46U));
-    }
-
-    if (msg->addr == MSG_SUBARU_PG_CruiseControl) {
-      violation = !subaru_pg_seen_cruise_control(msg);
     }
 
     if (msg->addr == MSG_SUBARU_PG_Throttle) {
@@ -271,6 +273,7 @@ static safety_config subaru_preglobal_init(uint16_t param) {
     SUBARU_PG_COMMON_RX_CHECKS
     {.msg = {{MSG_SUBARU_PG_Brake_Type,    SUBARU_PG_MAIN_BUS, 7, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{MSG_SUBARU_PG_ES_Brake,      SUBARU_PG_CAM_BUS,  8, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MSG_SUBARU_PG_ES_DashStatus, SUBARU_PG_CAM_BUS,  8, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
   subaru_common_init();
