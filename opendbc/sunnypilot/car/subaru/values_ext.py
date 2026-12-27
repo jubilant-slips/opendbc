@@ -11,6 +11,7 @@ from enum import IntFlag
 class SubaruSafetyFlagsSP:
   STOP_AND_GO = 1
   EYESIGHT_CRUISE_OFF = 2
+  TORQUE_SWEEP = 4
 
 
 class SubaruFlagsSP(IntFlag):
@@ -18,3 +19,8 @@ class SubaruFlagsSP(IntFlag):
   STOP_AND_GO_MANUAL_PARKING_BRAKE = 2
   EYESIGHT_CRUISE_OFF = 4  # with openpilot longitudinal, the camera is told that cruise is off
   LOW_SET_SPEED = 8  # with EYESIGHT_CRUISE_OFF, openpilot's set speed can go below the car's minimum
+  TORQUE_SWEEP = 16  # closed-lot test that measures the steering above the normal torque limit
+
+
+# Highest torque a torque sweep may command, by speed in m/s. Must match subaru_preglobal.h
+TORQUE_SWEEP_STEER_MAX_LOOKUP = ([10., 13.], [2800, 2047])

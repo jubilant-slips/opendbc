@@ -201,15 +201,29 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
   }
 }
 
+#define SUBARU_PG_STEERING_LIMITS_COMMON \
+  .max_rt_delta = 940, \
+  .max_rate_up = 50, \
+  .max_rate_down = 70, \
+  .driver_torque_multiplier = 10, \
+  .driver_torque_allowance = 75, \
+  .type = TorqueDriverLimited, \
+
 static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
   const TorqueSteeringLimits SUBARU_PG_STEERING_LIMITS = {
     .max_torque = 2047,
-    .max_rt_delta = 940,
-    .max_rate_up = 50,
-    .max_rate_down = 70,
-    .driver_torque_multiplier = 10,
-    .driver_torque_allowance = 75,
-    .type = TorqueDriverLimited,
+    SUBARU_PG_STEERING_LIMITS_COMMON
+  };
+
+  // Only for measuring the steering in a closed lot. Above 13 m/s the limit is the normal one
+  const TorqueSteeringLimits SUBARU_PG_TORQUE_SWEEP_STEERING_LIMITS = {
+    .max_torque = 2800,
+    .dynamic_max_torque = true,
+    .max_torque_lookup = {
+      {10.0f, 13.0f, 13.0f},  // m/s
+      {2800.0f, 2047.0f, 2047.0f},
+    },
+    SUBARU_PG_STEERING_LIMITS_COMMON
   };
 
   bool tx = true;
@@ -220,7 +234,8 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
 
     bool steer_req = GET_BIT(msg, 24U);
 
-    if (steer_torque_cmd_checks(desired_torque, steer_req, SUBARU_PG_STEERING_LIMITS)) {
+    const TorqueSteeringLimits limits = safety_setup.subaru_torque_sweep ? SUBARU_PG_TORQUE_SWEEP_STEERING_LIMITS : SUBARU_PG_STEERING_LIMITS;
+    if (steer_torque_cmd_checks(desired_torque, steer_req, limits)) {
       tx = false;
     }
   }
@@ -329,6 +344,12 @@ static safety_config subaru_preglobal_init(uint16_t param) {
 #ifdef ALLOW_DEBUG
   const uint16_t SUBARU_PG_PARAM_LONGITUDINAL = 2;
   safety_setup.subaru_longitudinal = GET_FLAG(param, SUBARU_PG_PARAM_LONGITUDINAL);
+#endif
+
+  safety_setup.subaru_torque_sweep = false;
+#ifdef ALLOW_DEBUG
+  const uint16_t SUBARU_PG_PARAM_SP_TORQUE_SWEEP = 4;
+  safety_setup.subaru_torque_sweep = GET_FLAG(safety_setup.current_safety_param_sp, SUBARU_PG_PARAM_SP_TORQUE_SWEEP);
 #endif
 
   safety_config ret = safety_setup.subaru_stop_and_go ? BUILD_SAFETY_CFG(subaru_preglobal_rx_checks, subaru_pg_stop_and_go_tx_msgs) : \

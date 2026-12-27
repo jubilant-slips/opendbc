@@ -17,7 +17,7 @@ from opendbc.car.ford.values import FordFlags
 from opendbc.car.gm.values import GMFlags
 from opendbc.car.honda.values import HondaFlags
 from opendbc.car.hyundai.values import HyundaiFlags
-from opendbc.car.subaru.values import SubaruFlags
+from opendbc.car.subaru.values import CAR as SUBARU, SubaruFlags
 from opendbc.car.toyota.values import ToyotaFlags, ToyotaSafetyFlags
 from opendbc.car.volkswagen.values import VolkswagenFlags
 from opendbc.sunnypilot.car.hyundai.enable_radar_tracks import enable_radar_tracks as hyundai_enable_radar_tracks
@@ -119,6 +119,7 @@ def setup_interfaces(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
   _initialize_radar_tracks(CP, CP_SP, can_recv, can_send)
   _initialize_stop_and_go(CP, CP_SP, params_dict)
   _initialize_subaru_eyesight_cruise_off(CP, CP_SP, params_dict)
+  _initialize_subaru_torque_sweep(CP, CP_SP, params_dict)
   _initialize_toyota(CP, CP_SP, params_dict)
 
 
@@ -191,6 +192,12 @@ def _initialize_subaru_eyesight_cruise_off(CP: structs.CarParams, CP_SP: structs
       # only together, otherwise the camera could speed up to a much higher set speed if the comma lost power
       if int(params_dict.get("SubaruLowSetSpeed", 0)) == 1:
         CP_SP.flags |= SubaruFlagsSP.LOW_SET_SPEED.value
+
+
+def _initialize_subaru_torque_sweep(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:
+  if CP.carFingerprint == SUBARU.SUBARU_OUTBACK_PREGLOBAL_2018 and int(params_dict.get("SubaruTorqueSweep", 0)) == 1:
+    CP_SP.flags |= SubaruFlagsSP.TORQUE_SWEEP.value
+    CP_SP.safetyParam |= SubaruSafetyFlagsSP.TORQUE_SWEEP
 
 
 def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:

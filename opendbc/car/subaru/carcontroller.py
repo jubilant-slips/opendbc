@@ -8,6 +8,7 @@ from opendbc.car.subaru.longitudinal import LongController, get_long_tune, pregl
 from opendbc.car.subaru.values import DBC, GLOBAL_ES_ADDR, CanBus, CarControllerParams, SubaruFlags
 
 from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarController
+from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP, TORQUE_SWEEP_STEER_MAX_LOOKUP
 
 # FIXME: These limits aren't exact. The real limit is more than likely over a larger time period and
 # involves the total steering angle change rather than rate, but these limits work well for now
@@ -25,6 +26,7 @@ class CarController(CarControllerBase, SnGCarController):
     self.steer_rate_counter = 0
 
     self.p = CarControllerParams(CP)
+    self.torque_sweep = bool(CP_SP.flags & SubaruFlagsSP.TORQUE_SWEEP)
     self.packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
 
     self.long = None
@@ -59,7 +61,9 @@ class CarController(CarControllerBase, SnGCarController):
       # limits due to driver torque
 
       new_torque = int(round(apply_torque))
-      apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.p)
+      # in a torque sweep, actuators.torque can go above 1 and still counts in units of the normal STEER_MAX
+      steer_max = int(np.interp(CS.out.vEgoRaw, *TORQUE_SWEEP_STEER_MAX_LOOKUP)) if self.torque_sweep else self.p.STEER_MAX
+      apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.p, steer_max)
 
       if not CC.latActive:
         apply_torque = 0
