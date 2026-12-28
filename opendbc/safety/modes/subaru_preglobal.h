@@ -215,13 +215,14 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
     SUBARU_PG_STEERING_LIMITS_COMMON
   };
 
-  // Only for measuring the steering in a closed lot. Above 13 m/s the limit is the normal one
+  // Only for measuring the steering in a closed lot. Above 13 m/s the limit is the normal one.
+  // The steering faults until a restart somewhere between 2480 and 2550
   const TorqueSteeringLimits SUBARU_PG_TORQUE_SWEEP_STEERING_LIMITS = {
-    .max_torque = 2800,
+    .max_torque = 2350,
     .dynamic_max_torque = true,
     .max_torque_lookup = {
       {10.0f, 13.0f, 13.0f},  // m/s
-      {2800.0f, 2047.0f, 2047.0f},
+      {2350.0f, 2047.0f, 2047.0f},
     },
     SUBARU_PG_STEERING_LIMITS_COMMON
   };

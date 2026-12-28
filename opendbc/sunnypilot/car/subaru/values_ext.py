@@ -23,4 +23,5 @@ class SubaruFlagsSP(IntFlag):
 
 
 # Highest torque a torque sweep may command, by speed in m/s. Must match subaru_preglobal.h
-TORQUE_SWEEP_STEER_MAX_LOOKUP = ([10., 13.], [2800, 2047])
+# The steering faulted between 2480 and 2550, and took 2450 without one
+TORQUE_SWEEP_STEER_MAX_LOOKUP = ([10., 13.], [2350, 2047])

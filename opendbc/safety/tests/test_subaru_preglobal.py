@@ -392,7 +392,7 @@ class TestSubaruPreglobalEyeSightCruiseOffSafety(TestSubaruPreglobalLongitudinal
 class TestSubaruPreglobalTorqueSweepSafety(TestSubaruPreglobalEyeSightCruiseOffSafety):
   _safety_param_sp = SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF | SubaruSafetyFlagsSP.TORQUE_SWEEP
 
-  MAX_TORQUE_LOOKUP = [10, 13], [2800, 2047]
+  MAX_TORQUE_LOOKUP = [10, 13], [2350, 2047]
   DYNAMIC_MAX_TORQUE = True
 
   def _reset_speed_measurement(self, speed):
