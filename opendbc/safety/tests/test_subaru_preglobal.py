@@ -392,7 +392,7 @@ class TestSubaruPreglobalEyeSightCruiseOffSafety(TestSubaruPreglobalLongitudinal
 class TestSubaruPreglobalLowSpeedTorqueSafety(TestSubaruPreglobalEyeSightCruiseOffSafety):
   _safety_param_sp = SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF | SubaruSafetyFlagsSP.LOW_SPEED_TORQUE
 
-  MAX_TORQUE_LOOKUP = [6.7, 13], [2350, 2047]
+  MAX_TORQUE_LOOKUP = [9, 13], [2350, 2047]
   DYNAMIC_MAX_TORQUE = True
 
   _lookup_speed = False

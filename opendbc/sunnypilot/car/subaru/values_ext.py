@@ -23,6 +23,6 @@ class SubaruFlagsSP(IntFlag):
 
 
 # Highest steering torque by speed in m/s with LOW_SPEED_TORQUE. Must match subaru_preglobal.h
-# Measured on a 2019 Outback: at 20 mph, 2243 corners as hard as 2047 does from 23 to 40 mph. At 15 mph, that would take about 2650,
-# but the steering stops following LKAS until a restart if the command passes about 2500
-LOW_SPEED_TORQUE_STEER_MAX_LOOKUP = ([6.7, 13.], [2350, 2047])
+# Measured on a 2019 Outback at 10, 15 and 20 mph: 2350 ran without a fault and cornered about 16% harder than 2047.
+# The steering stops following LKAS until a restart if the command passes about 2500
+LOW_SPEED_TORQUE_STEER_MAX_LOOKUP = ([9., 13.], [2350, 2047])

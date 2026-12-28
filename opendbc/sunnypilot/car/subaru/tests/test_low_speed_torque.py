@@ -65,7 +65,7 @@ class TestLowSpeedTorque(unittest.TestCase):
     return np.array(sent), np.array(reported)
 
   def test_limit(self):
-    for mph, limit in ((0, 2350), (5, 2350), (10, 2350), (15, 2349), (20, 2242), (25, 2134), (29.1, 2047), (40, 2047), (75, 2047)):
+    for mph, limit in ((0, 2350), (5, 2350), (10, 2350), (15, 2350), (20, 2350), (25, 2185), (29.1, 2047), (40, 2047), (75, 2047)):
       for sign in (-1, 1):
         sent, reported = self._drive(1, sign, [mph * MPH] * 300)
         self.assertAlmostEqual(sign * limit, sent[-1], delta=1, msg=mph)

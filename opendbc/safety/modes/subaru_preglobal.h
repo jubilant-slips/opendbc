@@ -220,7 +220,7 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
     .max_torque = 2350,
     .dynamic_max_torque = true,
     .max_torque_lookup = {
-      {6.7f, 13.0f, 13.0f},  // m/s
+      {9.0f, 13.0f, 13.0f},  // m/s
       {2350.0f, 2047.0f, 2047.0f},
     },
     SUBARU_PG_STEERING_LIMITS_COMMON
