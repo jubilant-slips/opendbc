@@ -8,6 +8,7 @@ from opendbc.car.subaru.longitudinal import LongController, get_long_tune, pregl
 from opendbc.car.subaru.values import DBC, GLOBAL_ES_ADDR, CanBus, CarControllerParams, SubaruFlags
 
 from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarController
+from opendbc.sunnypilot.car.subaru.values_ext import LOW_SPEED_TORQUE_STEER_MAX_LOOKUP, SubaruFlagsSP
 
 # FIXME: These limits aren't exact. The real limit is more than likely over a larger time period and
 # involves the total steering angle change rather than rate, but these limits work well for now
@@ -25,6 +26,8 @@ class CarController(CarControllerBase, SnGCarController):
     self.steer_rate_counter = 0
 
     self.p = CarControllerParams(CP)
+    self.steer_max = self.p.STEER_MAX
+    self.low_speed_torque = bool(CP_SP.flags & SubaruFlagsSP.LOW_SPEED_TORQUE)
     self.packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
 
     self.long = None
@@ -54,12 +57,14 @@ class CarController(CarControllerBase, SnGCarController):
 
     # *** steering ***
     if (self.frame % self.p.STEER_STEP) == 0:
-      apply_torque = int(round(actuators.torque * self.p.STEER_MAX))
+      if self.low_speed_torque:
+        self.steer_max = int(np.interp(CS.out.vEgoRaw, *LOW_SPEED_TORQUE_STEER_MAX_LOOKUP))
+      apply_torque = int(round(actuators.torque * self.steer_max))
 
       # limits due to driver torque
 
       new_torque = int(round(apply_torque))
-      apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.p)
+      apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.p, self.steer_max)
 
       if not CC.latActive:
         apply_torque = 0
@@ -189,7 +194,7 @@ class CarController(CarControllerBase, SnGCarController):
     can_sends.extend(SnGCarController.create_stop_and_go(self, self.packer, CC, CS, self.frame))
 
     new_actuators = actuators.as_builder()
-    new_actuators.torque = self.apply_torque_last / self.p.STEER_MAX
+    new_actuators.torque = self.apply_torque_last / self.steer_max
     new_actuators.torqueOutputCan = self.apply_torque_last
 
     self.frame += 1

@@ -10,9 +10,11 @@
 void subaru_common_init(void) {
   const uint16_t SUBARU_PARAM_SP_STOP_AND_GO = 1;
   const uint16_t SUBARU_PARAM_SP_EYESIGHT_CRUISE_OFF = 2;
+  const uint16_t SUBARU_PARAM_SP_LOW_SPEED_TORQUE = 4;
 
   safety_setup.subaru_stop_and_go = GET_FLAG(safety_setup.current_safety_param_sp, SUBARU_PARAM_SP_STOP_AND_GO);
   safety_setup.subaru_eyesight_cruise_off = GET_FLAG(safety_setup.current_safety_param_sp, SUBARU_PARAM_SP_EYESIGHT_CRUISE_OFF);
+  safety_setup.subaru_low_speed_torque = GET_FLAG(safety_setup.current_safety_param_sp, SUBARU_PARAM_SP_LOW_SPEED_TORQUE);
 }
 
 /*

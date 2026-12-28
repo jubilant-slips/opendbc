@@ -201,15 +201,29 @@ static void subaru_preglobal_rx_hook(const CANPacket_t *msg) {
   }
 }
 
+#define SUBARU_PG_STEERING_LIMITS_COMMON \
+  .max_rt_delta = 940, \
+  .max_rate_up = 50, \
+  .max_rate_down = 70, \
+  .driver_torque_multiplier = 10, \
+  .driver_torque_allowance = 75, \
+  .type = TorqueDriverLimited, \
+
 static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
   const TorqueSteeringLimits SUBARU_PG_STEERING_LIMITS = {
     .max_torque = 2047,
-    .max_rt_delta = 940,
-    .max_rate_up = 50,
-    .max_rate_down = 70,
-    .driver_torque_multiplier = 10,
-    .driver_torque_allowance = 75,
-    .type = TorqueDriverLimited,
+    SUBARU_PG_STEERING_LIMITS_COMMON
+  };
+
+  // The same torque turns the car less at low speed. The steering faults until a restart somewhere between 2480 and 2550
+  const TorqueSteeringLimits SUBARU_PG_LOW_SPEED_TORQUE_STEERING_LIMITS = {
+    .max_torque = 2350,
+    .dynamic_max_torque = true,
+    .max_torque_lookup = {
+      {6.7f, 13.0f, 13.0f},  // m/s
+      {2350.0f, 2047.0f, 2047.0f},
+    },
+    SUBARU_PG_STEERING_LIMITS_COMMON
   };
 
   bool tx = true;
@@ -220,7 +234,8 @@ static bool subaru_preglobal_tx_hook(const CANPacket_t *msg) {
 
     bool steer_req = GET_BIT(msg, 24U);
 
-    if (steer_torque_cmd_checks(desired_torque, steer_req, SUBARU_PG_STEERING_LIMITS)) {
+    const TorqueSteeringLimits limits = safety_setup.subaru_low_speed_torque ? SUBARU_PG_LOW_SPEED_TORQUE_STEERING_LIMITS : SUBARU_PG_STEERING_LIMITS;
+    if (steer_torque_cmd_checks(desired_torque, steer_req, limits)) {
       tx = false;
     }
   }

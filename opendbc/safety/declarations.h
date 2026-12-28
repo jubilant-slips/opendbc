@@ -445,6 +445,7 @@ typedef struct {
 
   bool subaru_stop_and_go;
   bool subaru_eyesight_cruise_off;
+  bool subaru_low_speed_torque;
   bool subaru_longitudinal;
 
   bool tesla_fsd_14;

@@ -389,5 +389,38 @@ class TestSubaruPreglobalEyeSightCruiseOffSafety(TestSubaruPreglobalLongitudinal
     self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x166))
 
 
+class TestSubaruPreglobalLowSpeedTorqueSafety(TestSubaruPreglobalEyeSightCruiseOffSafety):
+  _safety_param_sp = SubaruSafetyFlagsSP.EYESIGHT_CRUISE_OFF | SubaruSafetyFlagsSP.LOW_SPEED_TORQUE
+
+  MAX_TORQUE_LOOKUP = [6.7, 13], [2350, 2047]
+  DYNAMIC_MAX_TORQUE = True
+
+  _lookup_speed = False
+
+  def _reset_speed_measurement(self, speed):
+    # the lookup is in m/s, the message in km/h
+    super()._reset_speed_measurement(speed * CV.MS_TO_KPH if self._lookup_speed else speed)
+
+  def _get_max_torque(self, speed):
+    # the message rounds the speed
+    return super()._get_max_torque(self.safety.get_vehicle_speed_min())
+
+  def test_steer_safety_check(self):
+    self._lookup_speed = True
+    super().test_steer_safety_check()
+
+  def test_against_torque_driver(self):
+    self._lookup_speed = True
+    super().test_against_torque_driver()
+
+  def test_normal_limit_above_13_ms(self):
+    self.safety.set_controls_allowed(True)
+    self._reset_speed_measurement(14.1 * CV.MS_TO_KPH)
+    for torque, allowed in ((2047, True), (2049, False)):  # the lookup rounds up by one
+      for sign in (-1, 1):
+        self._set_prev_torque(sign * torque)
+        self.assertEqual(allowed, self._tx(self._torque_cmd_msg(sign * torque)))
+
+
 if __name__ == "__main__":
   unittest.main()
