@@ -29,9 +29,11 @@ BO_ 881 Steering_Torque: 8 XXX
  SG_ Steering_Motor_Flat : 0|10@1+ (32,0) [0|1000] "" XXX
  SG_ Steer_Torque_Output : 16|11@1- (-32,0) [-1000|1000] "" XXX
  SG_ Steer_Error_1 : 27|1@1+ (1,0) [0|1] "" XXX
+ SG_ Steer_Error_2 : 28|1@1+ (1,0) [0|1] "" XXX
  SG_ Steer_Torque_Sensor : 29|11@1- (-1,0) [-1000|1000] "" XXX
  SG_ Steering_Angle : 40|16@1- (-0.033,0) [-600|600] "" XXX
 
 CM_ SG_ 358 Disengage_Alert "seatbelt and steep hill disengage";
 CM_ SG_ 358 Cruise_Fault "No engagement until restart";
 CM_ SG_ 358 Car_Follow "lead car detected";
+CM_ SG_ 881 Steer_Error_2 "came on as LKAS_Command passed about 2500 and stayed on until restart, LKAS_Command is ignored from then on";

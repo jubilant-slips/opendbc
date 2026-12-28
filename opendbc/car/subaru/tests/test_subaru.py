@@ -369,3 +369,18 @@ class TestSubaruPreglobalEyeSightCruiseOff(unittest.TestCase):
           out=SimpleNamespace(standstill=True), es_brake_msg=car.CS.es_brake_msg, eyesight_cruise_off=car.CS.eyesight_cruise_off))
         car.CC.long.throttle_sent, car.CC.long.brake_sent = 2500, 0
       self.assertEqual(0 if precharge else 5, car.CC.long.gas_tap)
+
+
+class TestSubaruSteeringFault(unittest.TestCase):
+  def test_second_fault_bit(self):
+    for candidate in (CAR.SUBARU_OUTBACK_PREGLOBAL_2018, CAR.SUBARU_OUTBACK_PREGLOBAL, CAR.SUBARU_LEGACY_PREGLOBAL):
+      # as logged on a 2019 Outback just before and just after the bit came on
+      for dat, fault in (("4900b827fbf4f320", False), ("4b00b457037bf020", candidate == CAR.SUBARU_OUTBACK_PREGLOBAL_2018)):
+        CarInterface = interfaces[candidate]
+        fingerprint = gen_empty_fingerprint()
+        CP = CarInterface.get_params(candidate, fingerprint, [], alpha_long=False, is_release=False, docs=False)
+        CP_SP = CarInterface.get_params_sp(CP, candidate, fingerprint, [], alpha_long=False, is_release_sp=False, docs=False)
+        CI = CarInterface(CP, CP_SP)
+        CI.update([(0, [])])  # the parser adds messages on first read
+        ret = CI.update([(10_000_000, [CanData(0x371, bytes.fromhex(dat), 0)])])[0]
+        self.assertEqual(fault, ret.steerFaultPermanent, (candidate, dat))
