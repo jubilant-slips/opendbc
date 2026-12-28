@@ -49,7 +49,7 @@ class TestTorqueSweep(unittest.TestCase):
     for frame, speed in enumerate(speeds):
       safety.set_timer(frame * 10000)
       wheel = dict.fromkeys(("FR", "FL", "RR", "RL"), speed * 3.6)
-      for name, values in (("Wheel_Speeds", wheel), ("Steering_Torque", {"Steer_Torque_Sensor": -driver_torque})):
+      for name, values in (("Wheel_Speeds", wheel), ("Steering_Torque", {"Steer_Torque_Sensor": driver_torque})):
         addr, dat, bus = packer.make_can_msg(name, 0, values)
         safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, bus, dat))
       safety.set_controls_allowed(True)
