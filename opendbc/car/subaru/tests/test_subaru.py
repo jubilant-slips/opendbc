@@ -14,7 +14,7 @@ from opendbc.car.subaru import subarucan
 from opendbc.car.subaru.fingerprints import FW_VERSIONS
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.subaru.longitudinal import LONG_TUNE, THROTTLE_INACTIVE, THROTTLE_MAX_ABS, THROTTLE_MIN, interp, preglobal_aeb_event
-from opendbc.car.subaru.values import CAR, DBC, SubaruSafetyFlags
+from opendbc.car.subaru.values import CAR, DBC, CarControllerParams, SubaruFlags, SubaruSafetyFlags
 from opendbc.sunnypilot.car.interfaces import setup_interfaces
 from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP, SubaruSafetyFlagsSP
 
@@ -397,3 +397,13 @@ class TestSubaruPreglobalWheelSpeed(unittest.TestCase):
         with self.subTest(dbc=dbc, wheel=wheel):
           self.assertAlmostEqual(91.1, cp.vl["Brake_Pedal"]["Speed"], delta=0.1)
           self.assertAlmostEqual(cp.vl["Brake_Pedal"]["Speed"], cp.vl["Wheel_Speeds"][wheel], delta=0.5)
+
+
+class TestSubaruSteeringTorqueLimit(unittest.TestCase):
+  def test_safety_allows_the_same_torque(self):
+    for candidate in CAR:
+      CP = interfaces[candidate].get_params(candidate, gen_empty_fingerprint(), [], alpha_long=False, is_release=False, docs=False)
+      higher = candidate == CAR.SUBARU_OUTBACK_PREGLOBAL_2018
+      self.assertEqual(higher, CarControllerParams(CP).STEER_MAX == 2243, candidate)
+      if CP.flags & SubaruFlags.PREGLOBAL:
+        self.assertEqual(higher, bool(CP.safetyConfigs[0].safetyParam & SubaruSafetyFlags.PREGLOBAL_OUTBACK_2018_TORQUE), candidate)

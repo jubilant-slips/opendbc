@@ -62,6 +62,12 @@ class TestSubaruPreglobalReversedDriverTorqueSafety(TestSubaruPreglobalSafety):
   DBC = "subaru_outback_2019_generated"
 
 
+class TestSubaruPreglobalOutback2018Safety(TestSubaruPreglobalReversedDriverTorqueSafety):
+  SAFETY_PARAM = SubaruSafetyFlags.PREGLOBAL_REVERSED_DRIVER_TORQUE | SubaruSafetyFlags.PREGLOBAL_OUTBACK_2018_TORQUE
+
+  MAX_TORQUE_LOOKUP = [0], [2243]
+
+
 class TestSubaruPreglobalStopAndGoSafety(TestSubaruPreglobalSafety):
   _safety_param_sp = SubaruSafetyFlagsSP.STOP_AND_GO
 
@@ -388,6 +394,12 @@ class TestSubaruPreglobalEyeSightCruiseOffSafety(TestSubaruPreglobalLongitudinal
     self._rx(self._dash_status_msg(2, 0))
     self.assertFalse(self._tx(self._dash_status_msg(0, 0)))
     self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x166))
+
+
+class TestSubaruPreglobalOutback2018EyeSightCruiseOffSafety(TestSubaruPreglobalEyeSightCruiseOffSafety):
+  SAFETY_PARAM = TestSubaruPreglobalEyeSightCruiseOffSafety.SAFETY_PARAM | SubaruSafetyFlags.PREGLOBAL_OUTBACK_2018_TORQUE
+
+  MAX_TORQUE_LOOKUP = [0], [2243]
 
 
 if __name__ == "__main__":
