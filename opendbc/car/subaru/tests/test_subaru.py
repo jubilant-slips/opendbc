@@ -89,7 +89,6 @@ class TestSubaruPreglobalLong(unittest.TestCase):
     self._camera()
 
   def test_eyesight_fault_alert_for_preglobal_longitudinal(self):
-    # The approved fault response must report EyeSight faults only under pre-global openpilot longitudinal control.
     CP = self.CI.CP
     radar = self.CI.RadarInterface(CP, self.CI.CP_SP)
     for count, fault in enumerate((0, 1, 0), 1):
